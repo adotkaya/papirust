@@ -22,3 +22,9 @@ rusqlite = { version = "0.32", features = ["bundled", "modern_sqlite"] }
 thiserror = "2"
 chrono = { version = "0.4", features = ["serde"] }
 uuid = { version = "1", features = ["v4"] }
+sha2 = "0.10"
+hex = "0.4"
+zip = { version = "2", default-features = false, features = ["deflate"] }
+roxmltree = "0.20"
+lopdf = "0.34"
+regex = "1"
