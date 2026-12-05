@@ -28,3 +28,6 @@ zip = { version = "2", default-features = false, features = ["deflate"] }
 roxmltree = "0.20"
 lopdf = "0.34"
 regex = "1"
+walkdir = "2"
+notify = "7"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
