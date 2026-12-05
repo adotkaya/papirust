@@ -1,0 +1,114 @@
+:root {
+  --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-serif: "Literata", "Newsreader", "Iowan Old Style", Georgia, serif;
+  --font-mono: "JetBrains Mono", "Fira Code", ui-monospace, SFMono-Regular, monospace;
+
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+}
+
+[data-theme="papyrus"] {
+  color-scheme: light;
+
+  --bg-canvas: #faf6ee;
+  --bg-surface: #f2ebe0;
+  --bg-elevated: #eae0cf;
+  --bg-hover: #e5d9c5;
+
+  --border-subtle: #e4d9c7;
+  --border-strong: #d2c3aa;
+
+  --text-primary: #24201b;
+  --text-secondary: #6b6155;
+  --text-muted: #978b7c;
+
+  --accent: #b5653a;
+  --accent-soft: rgba(181, 101, 58, 0.14);
+  --accent-fg: #faf6ee;
+
+  --hl-amber: rgba(217, 155, 38, 0.3);
+  --hl-sage: rgba(94, 148, 104, 0.28);
+  --hl-sky: rgba(74, 134, 184, 0.26);
+  --hl-rose: rgba(194, 92, 108, 0.26);
+  --hl-plum: rgba(142, 102, 168, 0.26);
+
+  --shadow-soft: 0 10px 30px rgba(36, 32, 27, 0.08);
+}
+
+[data-theme="obsidian"] {
+  color-scheme: dark;
+
+  --bg-canvas: #161513;
+  --bg-surface: #1d1b18;
+  --bg-elevated: #25221e;
+  --bg-hover: #2c2924;
+
+  --border-subtle: #2c2823;
+  --border-strong: #3e3831;
+
+  --text-primary: #eae4d7;
+  --text-secondary: #9c9386;
+  --text-muted: #6c655b;
+
+  --accent: #d4a359;
+  --accent-soft: rgba(212, 163, 89, 0.15);
+  --accent-fg: #161513;
+
+  --hl-amber: rgba(212, 163, 89, 0.26);
+  --hl-sage: rgba(108, 168, 120, 0.24);
+  --hl-sky: rgba(96, 156, 206, 0.24);
+  --hl-rose: rgba(208, 108, 124, 0.24);
+  --hl-plum: rgba(164, 124, 190, 0.24);
+
+  --shadow-soft: 0 12px 32px rgba(0, 0, 0, 0.45);
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  background-color: var(--bg-canvas);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  transition: background-color 180ms ease, color 180ms ease;
+}
+
+.font-serif-reader {
+  font-family: var(--font-serif);
+}
+
+.font-mono-metrics {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Minimalist Obsidian-style scrollbars */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
+}
+
+*::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+*::-webkit-scrollbar-thumb {
+  background-color: var(--border-strong);
+  border-radius: 9999px;
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background-color: var(--text-muted);
+}
