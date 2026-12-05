@@ -1,0 +1,319 @@
+import { useState } from "react";
+import {
+  AlertTriangle,
+  BookOpen,
+  Check,
+  FileText,
+  SlidersHorizontal,
+  Trash2,
+} from "lucide-react";
+import { getCoverUrl } from "../../lib/tauri";
+import { useLibraryStore } from "../../stores/useLibraryStore";
+import { useWorkspaceStore } from "../../stores/useWorkspaceStore";
+import type { DocumentItem } from "../../types/library";
+
+export function formatReadingTime(seconds: number): string {
+  if (seconds <= 0) return "0m";
+  const hrs = Math.floor(seconds / 3600);
+  const mins = Math.floor((seconds % 3600) / 60);
+  if (hrs === 0) return `${Math.max(1, mins)}m`;
+  return `${hrs}h ${mins}m`;
+}
+
+function openDocumentTab(doc: DocumentItem) {
+  useWorkspaceStore.getState().openTab({
+    id: `doc-${doc.id}`,
+    type: "document",
+    title: doc.title,
+    closable: true,
+    documentId: doc.id,
+    format: doc.format,
+  });
+}
+
+function CoverOrSpine({ doc }: { doc: DocumentItem }) {
+  const coverUrl = getCoverUrl(doc.coverPath);
+  const [imgFailed, setImgFailed] = useState(false);
+
+  if (coverUrl && !imgFailed) {
+    return (
+      <img
+        src={coverUrl}
+        alt={doc.title}
+        onError={() => setImgFailed(true)}
+        className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.02]"
+      />
+    );
+  }
+
+  return (
+    <div className="flex h-full w-full flex-col justify-between bg-gradient-to-br from-[var(--bg-elevated)] via-[var(--bg-surface)] to-[var(--bg-canvas)] p-3.5">
+      <div className="flex items-center justify-between">
+        <span className="rounded bg-[var(--bg-canvas)]/80 px-1.5 py-0.5 text-[10px] font-medium tracking-wider text-[var(--text-secondary)] uppercase font-mono-metrics">
+          {doc.format}
+        </span>
+        <span className="text-[var(--accent)]">
+          {doc.kind === "paper" ? (
+            <FileText className="h-3.5 w-3.5" />
+          ) : (
+            <BookOpen className="h-3.5 w-3.5" />
+          )}
+        </span>
+      </div>
+
+      <div className="my-auto py-2">
+        <div className="line-clamp-4 text-sm leading-snug font-medium text-[var(--text-primary)] font-serif-reader">
+          {doc.title}
+        </div>
+        {doc.authors && (
+          <div className="mt-1.5 line-clamp-2 text-[11px] text-[var(--text-secondary)]">
+            {doc.authors}
+          </div>
+        )}
+      </div>
+
+      <div className="flex items-center justify-between border-t border-[var(--border-subtle)] pt-2 text-[10px] text-[var(--text-muted)] font-mono-metrics">
+        <span>{doc.kind === "paper" ? "Paper" : "Book"}</span>
+        <span>{doc.pageCount > 0 ? `${doc.pageCount}p` : "—"}</span>
+      </div>
+    </div>
+  );
+}
+
+export function DocumentGridCard({ doc }: { doc: DocumentItem }) {
+  const setEditingDocumentId = useLibraryStore((s) => s.setEditingDocumentId);
+  const updateDocument = useLibraryStore((s) => s.updateDocument);
+  const deleteDocument = useLibraryStore((s) => s.deleteDocument);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+
+  const toggleKind = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    void updateDocument(doc.id, {
+      kind: doc.kind === "book" ? "paper" : "book",
+    });
+  };
+
+  return (
+    <article
+      onClick={() => openDocumentTab(doc)}
+      className="group relative flex cursor-pointer flex-col overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] transition-all hover:border-[var(--border-strong)] hover:bg-[var(--bg-elevated)]/45"
+    >
+      <div className="relative aspect-[3/4] w-full overflow-hidden border-b border-[var(--border-subtle)] bg-[var(--bg-elevated)]">
+        <CoverOrSpine doc={doc} />
+
+        {!doc.fileExists && (
+          <div
+            title="File missing on disk"
+            className="absolute left-2 top-2 flex items-center gap-1 rounded bg-amber-950/85 px-1.5 py-0.5 text-[10px] text-amber-200"
+          >
+            <AlertTriangle className="h-3 w-3" />
+            <span>Missing</span>
+          </div>
+        )}
+
+        <div className="absolute right-2 top-2 flex items-center gap-1 opacity-0 transition-opacity group-hover:opacity-100">
+          <button
+            type="button"
+            title={doc.kind === "book" ? "Mark as Paper" : "Mark as Book"}
+            onClick={toggleKind}
+            className="rounded-md border border-[var(--border-strong)] bg-[var(--bg-canvas)]/90 px-1.5 py-1 text-[10px] font-medium text-[var(--text-primary)] backdrop-blur-xs hover:border-[var(--accent)]"
+          >
+            {doc.kind === "book" ? "Book" : "Paper"}
+          </button>
+          <button
+            type="button"
+            title="Edit metadata & tags"
+            onClick={(e) => {
+              e.stopPropagation();
+              setEditingDocumentId(doc.id);
+            }}
+            className="rounded-md border border-[var(--border-strong)] bg-[var(--bg-canvas)]/90 p-1 text-[var(--text-primary)] backdrop-blur-xs hover:border-[var(--accent)]"
+          >
+            <SlidersHorizontal className="h-3.5 w-3.5" />
+          </button>
+          {confirmDelete ? (
+            <button
+              type="button"
+              title="Confirm remove from library"
+              onClick={(e) => {
+                e.stopPropagation();
+                void deleteDocument(doc.id);
+              }}
+              className="rounded-md bg-red-600 p-1 text-white"
+            >
+              <Check className="h-3.5 w-3.5" />
+            </button>
+          ) : (
+            <button
+              type="button"
+              title="Remove from library"
+              onClick={(e) => {
+                e.stopPropagation();
+                setConfirmDelete(true);
+                setTimeout(() => setConfirmDelete(false), 3000);
+              }}
+              className="rounded-md border border-[var(--border-strong)] bg-[var(--bg-canvas)]/90 p-1 text-[var(--text-secondary)] backdrop-blur-xs hover:text-red-500"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+            </button>
+          )}
+        </div>
+      </div>
+
+      <div className="flex flex-1 flex-col justify-between p-3">
+        <div>
+          <h3 className="line-clamp-2 text-xs leading-snug font-medium text-[var(--text-primary)] font-serif-reader">
+            {doc.title}
+          </h3>
+          {(doc.authors || doc.year) && (
+            <p className="mt-1 line-clamp-1 text-[11px] text-[var(--text-secondary)]">
+              {[doc.authors, doc.year].filter(Boolean).join(" · ")}
+            </p>
+          )}
+          {doc.tags.length > 0 && (
+            <div className="mt-2 flex flex-wrap gap-1">
+              {doc.tags.slice(0, 3).map((tag) => (
+                <span
+                  key={tag.id}
+                  className="inline-flex items-center gap-1 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-1.5 py-0.5 text-[10px] text-[var(--text-secondary)]"
+                >
+                  <span
+                    className="h-1.5 w-1.5 rounded-full"
+                    style={{ backgroundColor: tag.color ?? "var(--accent)" }}
+                  />
+                  {tag.name}
+                </span>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <div className="mt-3 pt-2">
+          <div className="mb-1.5 flex items-center justify-between text-[10px] font-mono-metrics text-[var(--text-muted)]">
+            <span>{Math.round(doc.progressPct)}%</span>
+            <span>{formatReadingTime(doc.totalActiveSeconds)}</span>
+          </div>
+          <div className="h-1 w-full overflow-hidden rounded-full bg-[var(--bg-elevated)]">
+            <div
+              className="h-full rounded-full bg-[var(--accent)] transition-all"
+              style={{ width: `${Math.min(100, Math.max(0, doc.progressPct))}%` }}
+            />
+          </div>
+        </div>
+      </div>
+    </article>
+  );
+}
+
+export function DocumentListRow({ doc }: { doc: DocumentItem }) {
+  const setEditingDocumentId = useLibraryStore((s) => s.setEditingDocumentId);
+  const deleteDocument = useLibraryStore((s) => s.deleteDocument);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+
+  return (
+    <div
+      onClick={() => openDocumentTab(doc)}
+      className="group flex cursor-pointer items-center justify-between gap-4 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3.5 py-2.5 transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--bg-elevated)]/45"
+    >
+      <div className="flex min-w-0 flex-1 items-center gap-3">
+        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--accent)]">
+          {doc.kind === "paper" ? (
+            <FileText className="h-4 w-4" />
+          ) : (
+            <BookOpen className="h-4 w-4" />
+          )}
+        </span>
+
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-2">
+            <h3 className="truncate text-sm font-medium text-[var(--text-primary)] font-serif-reader">
+              {doc.title}
+            </h3>
+            {!doc.fileExists && (
+              <span title="File missing on disk" className="shrink-0 text-amber-500">
+                <AlertTriangle className="h-3.5 w-3.5" />
+              </span>
+            )}
+          </div>
+          <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[11px] text-[var(--text-secondary)]">
+            <span className="truncate">
+              {doc.authors || "Unknown author"}
+              {doc.year ? ` (${doc.year})` : ""}
+            </span>
+            {doc.venue && (
+              <>
+                <span className="text-[var(--text-muted)]">·</span>
+                <span className="truncate text-[var(--text-muted)]">{doc.venue}</span>
+              </>
+            )}
+          </div>
+        </div>
+      </div>
+
+      <div className="flex shrink-0 items-center gap-4">
+        <div className="hidden items-center gap-1 md:flex">
+          {doc.tags.slice(0, 2).map((tag) => (
+            <span
+              key={tag.id}
+              className="inline-flex items-center gap-1 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 py-0.5 text-[10px] text-[var(--text-secondary)]"
+            >
+              <span
+                className="h-1.5 w-1.5 rounded-full"
+                style={{ backgroundColor: tag.color ?? "var(--accent)" }}
+              />
+              {tag.name}
+            </span>
+          ))}
+        </div>
+
+        <span className="rounded bg-[var(--bg-canvas)] px-1.5 py-0.5 text-[10px] font-mono-metrics uppercase text-[var(--text-muted)]">
+          {doc.format}
+        </span>
+
+        <div className="w-24 text-right font-mono-metrics text-[11px] text-[var(--text-secondary)]">
+          {Math.round(doc.progressPct)}% · {formatReadingTime(doc.totalActiveSeconds)}
+        </div>
+
+        <div className="flex items-center gap-1 opacity-0 transition-opacity group-hover:opacity-100">
+          <button
+            type="button"
+            title="Edit metadata"
+            onClick={(e) => {
+              e.stopPropagation();
+              setEditingDocumentId(doc.id);
+            }}
+            className="rounded p-1 text-[var(--text-secondary)] hover:bg-[var(--bg-canvas)] hover:text-[var(--text-primary)]"
+          >
+            <SlidersHorizontal className="h-3.5 w-3.5" />
+          </button>
+          {confirmDelete ? (
+            <button
+              type="button"
+              title="Confirm remove"
+              onClick={(e) => {
+                e.stopPropagation();
+                void deleteDocument(doc.id);
+              }}
+              className="rounded bg-red-600 p-1 text-white"
+            >
+              <Check className="h-3.5 w-3.5" />
+            </button>
+          ) : (
+            <button
+              type="button"
+              title="Remove from library"
+              onClick={(e) => {
+                e.stopPropagation();
+                setConfirmDelete(true);
+                setTimeout(() => setConfirmDelete(false), 3000);
+              }}
+              className="rounded p-1 text-[var(--text-secondary)] hover:bg-[var(--bg-canvas)] hover:text-red-500"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+            </button>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

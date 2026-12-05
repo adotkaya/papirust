@@ -2,14 +2,18 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import {
   BarChart3,
   BookOpen,
+  FilePlus2,
   FileText,
+  FolderPlus,
   Library,
   Moon,
   PanelLeft,
   PanelRight,
+  RefreshCw,
   Search,
   Sun,
 } from "lucide-react";
+import { useLibraryStore } from "../../stores/useLibraryStore";
 import { useWorkspaceStore } from "../../stores/useWorkspaceStore";
 
 interface PaletteAction {
@@ -26,11 +30,17 @@ export function CommandPalette() {
   const tabs = useWorkspaceStore((s) => s.tabs);
   const setOpen = useWorkspaceStore((s) => s.setCommandPaletteOpen);
   const setLibraryKind = useWorkspaceStore((s) => s.setLibraryKind);
+  const openTab = useWorkspaceStore((s) => s.openTab);
   const openAnalyticsTab = useWorkspaceStore((s) => s.openAnalyticsTab);
   const toggleTheme = useWorkspaceStore((s) => s.toggleTheme);
   const toggleLeftSidebar = useWorkspaceStore((s) => s.toggleLeftSidebar);
   const toggleRightPane = useWorkspaceStore((s) => s.toggleRightPane);
   const setActiveTab = useWorkspaceStore((s) => s.setActiveTab);
+
+  const documents = useLibraryStore((s) => s.documents);
+  const importFilesDialog = useLibraryStore((s) => s.importFilesDialog);
+  const addWatchedFolderDialog = useLibraryStore((s) => s.addWatchedFolderDialog);
+  const scanWatchedFolders = useLibraryStore((s) => s.scanWatchedFolders);
 
   const [query, setQuery] = useState("");
   const [selectedIndex, setSelectedIndex] = useState(0);
@@ -38,6 +48,24 @@ export function CommandPalette() {
 
   const actions = useMemo<PaletteAction[]>(() => {
     const base: PaletteAction[] = [
+      {
+        id: "import-files",
+        label: "Import EPUB or PDF Files...",
+        icon: <FilePlus2 className="h-4 w-4" />,
+        run: () => void importFilesDialog(),
+      },
+      {
+        id: "add-folder",
+        label: "Add Watched Folder...",
+        icon: <FolderPlus className="h-4 w-4" />,
+        run: () => void addWatchedFolderDialog("book"),
+      },
+      {
+        id: "scan-folders",
+        label: "Scan Watched Folders Now",
+        icon: <RefreshCw className="h-4 w-4" />,
+        run: () => void scanWatchedFolders(),
+      },
       {
         id: "kind-all",
         label: "Library: Show Books & Papers Together",
@@ -100,9 +128,35 @@ export function CommandPalette() {
       run: () => setActiveTab(tab.id),
     }));
 
-    return [...base, ...tabActions];
+    const docActions: PaletteAction[] = documents.slice(0, 40).map((doc) => ({
+      id: `open-doc-${doc.id}`,
+      label: `Open ${doc.kind === "paper" ? "Paper" : "Book"}: ${doc.title}`,
+      hint: doc.format.toUpperCase(),
+      icon:
+        doc.kind === "paper" ? (
+          <FileText className="h-4 w-4" />
+        ) : (
+          <BookOpen className="h-4 w-4" />
+        ),
+      run: () =>
+        openTab({
+          id: `doc-${doc.id}`,
+          type: "document",
+          title: doc.title,
+          closable: true,
+          documentId: doc.id,
+          format: doc.format,
+        }),
+    }));
+
+    return [...base, ...tabActions, ...docActions];
   }, [
+    addWatchedFolderDialog,
+    documents,
+    importFilesDialog,
     openAnalyticsTab,
+    openTab,
+    scanWatchedFolders,
     setActiveTab,
     setLibraryKind,
     tabs,
@@ -173,7 +227,7 @@ export function CommandPalette() {
             ref={inputRef}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Type a command or jump to a tab..."
+            placeholder="Search commands, books, or papers..."
             className="w-full bg-transparent text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
           />
           <kbd className="rounded bg-[var(--bg-elevated)] px-1.5 py-0.5 text-[10px] font-mono-metrics text-[var(--text-muted)]">
@@ -184,7 +238,7 @@ export function CommandPalette() {
         <div className="max-h-72 overflow-y-auto p-1.5">
           {filtered.length === 0 ? (
             <div className="px-3 py-6 text-center text-xs text-[var(--text-muted)]">
-              No matching commands
+              No matching commands or documents
             </div>
           ) : (
             filtered.map((action, idx) => {
@@ -201,12 +255,12 @@ export function CommandPalette() {
                       : "text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
                   }`}
                 >
-                  <span className="flex items-center gap-2.5">
-                    {action.icon}
-                    <span>{action.label}</span>
+                  <span className="flex min-w-0 items-center gap-2.5">
+                    <span className="shrink-0">{action.icon}</span>
+                    <span className="truncate">{action.label}</span>
                   </span>
                   {action.hint && (
-                    <kbd className="rounded bg-[var(--bg-elevated)] px-1.5 py-0.5 text-[10px] font-mono-metrics text-[var(--text-muted)]">
+                    <kbd className="ml-2 shrink-0 rounded bg-[var(--bg-elevated)] px-1.5 py-0.5 text-[10px] font-mono-metrics text-[var(--text-muted)]">
                       {action.hint}
                     </kbd>
                   )}

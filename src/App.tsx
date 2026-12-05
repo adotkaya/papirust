@@ -1,13 +1,17 @@
 import { useEffect } from "react";
+import { Upload } from "lucide-react";
+import { AnalyticsView } from "./components/analytics/AnalyticsView";
 import { CommandPalette } from "./components/layout/CommandPalette";
 import { IconRail } from "./components/layout/IconRail";
 import { ResizeHandle } from "./components/layout/ResizeHandle";
 import { RightPane } from "./components/layout/RightPane";
 import { SidebarLeft } from "./components/layout/SidebarLeft";
 import { TabBar } from "./components/layout/TabBar";
-import { AnalyticsView } from "./components/analytics/AnalyticsView";
+import { DocumentInspectorModal } from "./components/library/DocumentInspectorModal";
 import { LibraryView } from "./components/library/LibraryView";
 import { useKeyboardShortcuts } from "./hooks/useKeyboardShortcuts";
+import { useLibraryEvents } from "./hooks/useLibraryEvents";
+import { useLibraryStore } from "./stores/useLibraryStore";
 import { useWorkspaceStore } from "./stores/useWorkspaceStore";
 
 export default function App() {
@@ -22,20 +26,32 @@ export default function App() {
   const setLeftSidebarWidth = useWorkspaceStore((s) => s.setLeftSidebarWidth);
   const setRightPaneWidth = useWorkspaceStore((s) => s.setRightPaneWidth);
 
+  const loadAll = useLibraryStore((s) => s.loadAll);
+  const toast = useLibraryStore((s) => s.toast);
+  const clearToast = useLibraryStore((s) => s.clearToast);
+
   useKeyboardShortcuts();
+  const { isDraggingFiles } = useLibraryEvents();
 
   useEffect(() => {
     void hydrateSettings();
-  }, [hydrateSettings]);
+    void loadAll();
+  }, [hydrateSettings, loadAll]);
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
   }, [theme]);
 
+  useEffect(() => {
+    if (!toast) return;
+    const timer = window.setTimeout(() => clearToast(), 3600);
+    return () => window.clearTimeout(timer);
+  }, [clearToast, toast]);
+
   const activeTab = tabs.find((t) => t.id === activeTabId) ?? tabs[0];
 
   return (
-    <div className="flex h-screen w-screen overflow-hidden bg-[var(--bg-canvas)] text-[var(--text-primary)]">
+    <div className="relative flex h-screen w-screen overflow-hidden bg-[var(--bg-canvas)] text-[var(--text-primary)]">
       <IconRail />
 
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
@@ -79,6 +95,30 @@ export default function App() {
       </div>
 
       <CommandPalette />
+      <DocumentInspectorModal />
+
+      {isDraggingFiles && (
+        <div className="pointer-events-none fixed inset-0 z-50 flex items-center justify-center bg-[var(--bg-canvas)]/85 backdrop-blur-xs">
+          <div className="flex flex-col items-center gap-3 rounded-2xl border-2 border-dashed border-[var(--accent)] bg-[var(--bg-surface)] px-10 py-8 text-center">
+            <Upload className="h-8 w-8 text-[var(--accent)]" strokeWidth={1.75} />
+            <div className="text-base font-medium text-[var(--text-primary)] font-serif-reader">
+              Drop EPUB or PDF files to add to Papirust
+            </div>
+            <div className="text-xs text-[var(--text-secondary)]">
+              Folders are scanned recursively for books and papers
+            </div>
+          </div>
+        </div>
+      )}
+
+      {toast && (
+        <div
+          style={{ boxShadow: "var(--shadow-soft)" }}
+          className="fixed bottom-4 right-4 z-40 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3.5 py-2 text-xs text-[var(--text-primary)]"
+        >
+          {toast}
+        </div>
+      )}
     </div>
   );
 }
