@@ -318,6 +318,24 @@ export function EpubReader({ doc }: EpubReaderProps) {
 
       if (e.altKey || isTypingTarget(e.target)) return;
 
+      const scroller = scrollRef.current;
+      if (e.key === "ArrowDown" && scroller) {
+        e.preventDefault();
+        scroller.scrollBy({ top: 110, behavior: "auto" });
+        return;
+      }
+      if (e.key === "ArrowUp" && scroller) {
+        e.preventDefault();
+        scroller.scrollBy({ top: -110, behavior: "auto" });
+        return;
+      }
+      if (e.key === " " && scroller) {
+        e.preventDefault();
+        const delta = Math.round(scroller.clientHeight * 0.8);
+        scroller.scrollBy({ top: e.shiftKey ? -delta : delta, behavior: "auto" });
+        return;
+      }
+
       if (e.key === "ArrowRight") {
         e.preventDefault();
         goToChapter(currentSpineIndex + 1, 0, true);
@@ -630,13 +648,14 @@ export function EpubReader({ doc }: EpubReaderProps) {
       {/* Reflowable Reading Surface */}
       <div
         ref={scrollRef}
+        tabIndex={-1}
         onScroll={() => {
           if (totalChapters > 0) {
             persistProgress(currentSpineIndex, getScrollRatio(), totalChapters);
           }
         }}
         style={{ backgroundColor: surfaceColors.bg, color: surfaceColors.fg }}
-        className="flex-1 overflow-y-auto px-8 py-10 transition-colors"
+        className="flex-1 overflow-y-auto px-8 py-10 transition-colors focus:outline-none"
       >
         {loading ? (
           <div className="flex h-full flex-col items-center justify-center gap-2 text-xs text-[var(--text-muted)]">

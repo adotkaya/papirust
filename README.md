@@ -76,6 +76,7 @@ npm run tauri build
 | `Ctrl+W` | Close Active Tab |
 | `Ctrl+Tab` | Cycle Open Tabs |
 | `Ctrl+Shift+T` | Toggle Papyrus / Obsidian Ink Theme |
+| `↑` / `↓` / `Space` | Scroll Current Page or Chapter |
 | `←` / `→` | Previous / Next Page (PDF) or Chapter (EPUB) |
 | `Ctrl++` / `Ctrl+-` / `Ctrl+0` | Zoom In / Zoom Out / Reset Zoom (or Font Size) |
 | `Alt+←` / `Alt+→` | Back / Forward in Jump History |

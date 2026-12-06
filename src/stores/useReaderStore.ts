@@ -97,7 +97,7 @@ interface ReaderState {
 
 export const useReaderStore = create<ReaderState>((set, get) => ({
   readerSurface: "match",
-  pdfViewMode: "continuous",
+  pdfViewMode: "single",
   pdfZoomMode: "fit-width",
   pdfScale: 1.15,
   pdfMarginCrop: false,

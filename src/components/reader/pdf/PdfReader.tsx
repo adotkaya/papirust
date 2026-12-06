@@ -324,8 +324,11 @@ export function PdfReader({ doc }: PdfReaderProps) {
       persistProgress(clamped, totalPages);
 
       if (pdfViewMode === "continuous") {
+        programmaticScrollUntilRef.current = Date.now() + 250;
         const el = pageRefs.current[clamped];
-        el?.scrollIntoView({ behavior: "smooth", block: "start" });
+        el?.scrollIntoView({ behavior: "auto", block: "start" });
+      } else if (viewportRef.current) {
+        viewportRef.current.scrollTop = 0;
       }
     },
     [currentPage, doc.id, pdfViewMode, persistProgress, pushJumpHistory, totalPages],
@@ -422,6 +425,34 @@ export function PdfReader({ doc }: PdfReaderProps) {
       }
 
       if (e.altKey || isTypingTarget(e.target)) return;
+
+      const vp = viewportRef.current;
+      if (e.key === "ArrowDown" && vp) {
+        e.preventDefault();
+        vp.scrollBy({ top: 110, behavior: "auto" });
+        return;
+      }
+      if (e.key === "ArrowUp" && vp) {
+        e.preventDefault();
+        vp.scrollBy({ top: -110, behavior: "auto" });
+        return;
+      }
+      if (e.key === " " && vp) {
+        e.preventDefault();
+        const delta = Math.round(vp.clientHeight * 0.8);
+        vp.scrollBy({ top: e.shiftKey ? -delta : delta, behavior: "auto" });
+        return;
+      }
+      if (e.key === "Home" && vp) {
+        e.preventDefault();
+        vp.scrollTop = 0;
+        return;
+      }
+      if (e.key === "End" && vp) {
+        e.preventDefault();
+        vp.scrollTop = vp.scrollHeight;
+        return;
+      }
 
       const step = pdfViewMode === "two-page" ? 2 : 1;
       if (e.key === "ArrowRight" || e.key === "PageDown") {
@@ -785,7 +816,8 @@ export function PdfReader({ doc }: PdfReaderProps) {
       {/* Main PDF Viewport */}
       <div
         ref={viewportRef}
-        className="flex flex-1 flex-col items-center overflow-x-auto overflow-y-scroll bg-[var(--bg-canvas)] px-6 py-6"
+        tabIndex={-1}
+        className="flex flex-1 flex-col items-center overflow-x-auto overflow-y-scroll bg-[var(--bg-canvas)] px-6 py-6 focus:outline-none"
       >
         {loading ? (
           <div className="my-auto flex flex-col items-center gap-2 text-xs text-[var(--text-muted)]">
