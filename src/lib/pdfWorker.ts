@@ -6,6 +6,18 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = new URL(
   import.meta.url,
 ).toString();
 
+export function openPdfDocument(data: Uint8Array) {
+  const origin = window.location.origin;
+  return pdfjsLib.getDocument({
+    data,
+    wasmUrl: `${origin}/pdfjs/wasm/`,
+    cMapUrl: `${origin}/pdfjs/cmaps/`,
+    cMapPacked: true,
+    standardFontDataUrl: `${origin}/pdfjs/standard_fonts/`,
+    useWasm: true,
+  });
+}
+
 const docMap = new Map<string, PDFDocumentProxy>();
 
 export const pdfDocRegistry = {

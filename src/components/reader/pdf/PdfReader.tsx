@@ -19,7 +19,7 @@ import {
   ZoomIn,
   ZoomOut,
 } from "lucide-react";
-import { pdfDocRegistry, pdfjsLib } from "../../../lib/pdfWorker";
+import { openPdfDocument, pdfDocRegistry, pdfjsLib } from "../../../lib/pdfWorker";
 import {
   readDocumentBytes,
   saveDocumentCover,
@@ -218,7 +218,7 @@ export function PdfReader({ doc }: PdfReaderProps) {
       try {
         const bytes = await readDocumentBytes(doc.id);
         if (cancelled) return;
-        loadingTask = pdfjsLib.getDocument({ data: bytes });
+        loadingTask = openPdfDocument(bytes);
         const loadedDoc = await loadingTask.promise;
         if (cancelled) {
           void loadingTask.destroy();

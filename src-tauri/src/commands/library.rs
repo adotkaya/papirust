@@ -13,9 +13,22 @@ use crate::library::{
 #[tauri::command]
 pub fn list_documents(
     db: State<'_, Database>,
+    paths_state: State<'_, LibraryPaths>,
     query: Option<LibraryQuery>,
 ) -> Result<Vec<DocumentItem>, String> {
-    library::list_documents(&db, &query.unwrap_or_default()).map_err(|e| e.to_string())
+    let mut docs = library::list_documents(&db, &query.unwrap_or_default()).map_err(|e| e.to_string())?;
+    for doc in &mut docs {
+        if doc.format == "pdf" {
+            if let Some(cover) = &doc.cover_path {
+                let cover_file = paths_state.covers_dir.join(cover);
+                let size = std::fs::metadata(&cover_file).map(|m| m.len()).unwrap_or(0);
+                if size < 3072 {
+                    doc.cover_path = None;
+                }
+            }
+        }
+    }
+    Ok(docs)
 }
 
 #[tauri::command]

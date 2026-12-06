@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { pdfjsLib } from "../lib/pdfWorker";
+import { openPdfDocument, pdfjsLib } from "../lib/pdfWorker";
 import {
   isTauriRuntime,
   readDocumentBytes,
@@ -48,7 +48,7 @@ export function usePdfCoverQueue() {
             const bytes = await readDocumentBytes(doc.id);
             if (cancelled) break;
 
-            loadingTask = pdfjsLib.getDocument({ data: bytes });
+            loadingTask = openPdfDocument(bytes);
             const pdf = await loadingTask.promise;
             if (cancelled) {
               void loadingTask.destroy();

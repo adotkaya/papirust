@@ -113,7 +113,13 @@ pub fn save_document_cover(
         .map_err(|e| e.to_string())?;
 
     if let Some(Some(existing_cover)) = existing {
-        return Ok(existing_cover);
+        let existing_path = covers_dir.join(&existing_cover);
+        let size = std::fs::metadata(&existing_path)
+            .map(|m| m.len())
+            .unwrap_or(0);
+        if size >= 3072 {
+            return Ok(existing_cover);
+        }
     }
 
     std::fs::create_dir_all(covers_dir).map_err(|e| e.to_string())?;
