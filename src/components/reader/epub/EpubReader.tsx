@@ -104,6 +104,15 @@ export function EpubReader({ doc }: EpubReaderProps) {
   const articleRef = useRef<HTMLElement>(null);
   const pendingScrollRatioRef = useRef<number | null>(null);
   const progressTimerRef = useRef<number | null>(null);
+  const handledJumpNonceRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (progressTimerRef.current) {
+        window.clearTimeout(progressTimerRef.current);
+      }
+    };
+  }, []);
 
   const initialLocation = useMemo<SavedLocation>(() => {
     if (!doc.lastLocation) return { spineIndex: 0, scrollRatio: 0 };
@@ -158,28 +167,45 @@ export function EpubReader({ doc }: EpubReaderProps) {
   );
 
   // Load EPUB manifest and bookmarks.
+  // Intentionally depends only on doc.id so progress saves never reload the book.
   useEffect(() => {
     let cancelled = false;
     const loadManifest = async () => {
       setLoading(true);
       setError(null);
+
+      const snapshot = useLibraryStore
+        .getState()
+        .documents.find((d) => d.id === doc.id);
+      let startSpine = 0;
+      let startRatio = 0;
+      if (snapshot?.lastLocation) {
+        try {
+          const parsed = JSON.parse(snapshot.lastLocation) as SavedLocation;
+          startSpine = parsed.spineIndex ?? 0;
+          startRatio = parsed.scrollRatio ?? 0;
+        } catch {
+          // Ignore invalid JSON.
+        }
+      }
+
       try {
         const m = await getEpubManifest(doc.id);
         if (cancelled) return;
         setManifest(m);
 
         const safeSpine = Math.min(
-          Math.max(0, initialLocation.spineIndex ?? 0),
+          Math.max(0, startSpine),
           Math.max(0, m.spine.length - 1),
         );
-        pendingScrollRatioRef.current = initialLocation.scrollRatio ?? 0;
+        pendingScrollRatioRef.current = startRatio;
 
         initSession(doc.id, {
           currentSpineIndex: safeSpine,
           totalChapters: m.spine.length,
           progressPct:
             m.spine.length > 0
-              ? ((safeSpine + (initialLocation.scrollRatio ?? 0)) / m.spine.length) * 100
+              ? ((safeSpine + startRatio) / m.spine.length) * 100
               : 0,
         });
 
@@ -197,14 +223,7 @@ export function EpubReader({ doc }: EpubReaderProps) {
     return () => {
       cancelled = true;
     };
-  }, [
-    doc.id,
-    initSession,
-    initialLocation.scrollRatio,
-    initialLocation.spineIndex,
-    loadBookmarks,
-    setOutline,
-  ]);
+  }, [doc.id, initSession, loadBookmarks, setOutline]);
 
   // Load current chapter HTML whenever spineIndex changes.
   useEffect(() => {
@@ -258,6 +277,8 @@ export function EpubReader({ doc }: EpubReaderProps) {
   useEffect(() => {
     const jump = session?.pendingJump;
     if (!jump || typeof jump.spineIndex !== "number") return;
+    if (handledJumpNonceRef.current === jump.nonce) return;
+    handledJumpNonceRef.current = jump.nonce;
     goToChapter(jump.spineIndex, jump.scrollRatio ?? 0, false);
   }, [goToChapter, session?.pendingJump]);
 

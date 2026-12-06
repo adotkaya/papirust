@@ -124,20 +124,16 @@ export function PdfPageCanvas({
           height: Math.floor(viewport.height),
         });
 
-        const canvas = canvasRef.current;
-        if (!canvas) return;
-        const ctx = canvas.getContext("2d");
-        if (!ctx) return;
-
-        canvas.width = Math.floor(viewport.width * dpr);
-        canvas.height = Math.floor(viewport.height * dpr);
-        canvas.style.width = `${Math.floor(viewport.width)}px`;
-        canvas.style.height = `${Math.floor(viewport.height)}px`;
+        const offscreen = document.createElement("canvas");
+        offscreen.width = Math.floor(viewport.width * dpr);
+        offscreen.height = Math.floor(viewport.height * dpr);
+        const offCtx = offscreen.getContext("2d");
+        if (!offCtx) return;
 
         const transform = dpr !== 1 ? [dpr, 0, 0, dpr, 0, 0] : undefined;
         renderTask = page.render({
-          canvas,
-          canvasContext: ctx,
+          canvas: offscreen,
+          canvasContext: offCtx,
           viewport,
           transform,
         });
@@ -145,8 +141,19 @@ export function PdfPageCanvas({
         await renderTask.promise;
         if (cancelled) return;
 
+        const canvas = canvasRef.current;
+        if (!canvas) return;
+        const ctx = canvas.getContext("2d");
+        if (!ctx) return;
+
+        canvas.width = offscreen.width;
+        canvas.height = offscreen.height;
+        canvas.style.width = `${Math.floor(viewport.width)}px`;
+        canvas.style.height = `${Math.floor(viewport.height)}px`;
+        ctx.drawImage(offscreen, 0, 0);
+
         if (marginCrop) {
-          setCropBox(computeCanvasCrop(canvas));
+          setCropBox(computeCanvasCrop(offscreen));
         } else {
           setCropBox(null);
         }
@@ -199,7 +206,7 @@ export function PdfPageCanvas({
         height: `${Math.round(croppedHeight)}px`,
         boxShadow: "var(--shadow-soft)",
       }}
-      className="relative overflow-hidden rounded-sm border border-[var(--border-subtle)] bg-white"
+      className="relative overflow-hidden rounded-sm border border-[var(--border-subtle)] bg-[var(--bg-surface)]"
     >
       <div
         style={{

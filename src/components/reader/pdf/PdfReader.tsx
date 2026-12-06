@@ -123,6 +123,8 @@ export function PdfReader({ doc }: PdfReaderProps) {
   const pageRefs = useRef<Record<number, HTMLDivElement | null>>({});
   const progressTimerRef = useRef<number | null>(null);
   const restoredRef = useRef(false);
+  const currentPageRef = useRef(1);
+  const handledJumpNonceRef = useRef<number | null>(null);
 
   const initialPage = useMemo(() => {
     if (!doc.lastLocation) return 1;
@@ -135,11 +137,20 @@ export function PdfReader({ doc }: PdfReaderProps) {
   }, [doc.lastLocation]);
 
   const currentPage = session?.currentPage ?? initialPage;
+  currentPageRef.current = currentPage;
   const totalPages = session?.totalPages ?? pdf?.numPages ?? doc.pageCount ?? 0;
   const pinnedPage = session?.pinnedPage ?? null;
   const canGoBack = (session?.jumpIndex ?? -1) > 0;
   const canGoForward =
     session !== undefined && session.jumpIndex < session.jumpHistory.length - 1;
+
+  useEffect(() => {
+    return () => {
+      if (progressTimerRef.current) {
+        window.clearTimeout(progressTimerRef.current);
+      }
+    };
+  }, []);
 
   // Track container dimensions for Fit Width / Fit Page calculations.
   useEffect(() => {
@@ -158,6 +169,7 @@ export function PdfReader({ doc }: PdfReaderProps) {
   }, []);
 
   // Load PDF bytes, outline, bookmarks, and generate cover if missing.
+  // Intentionally depends only on doc.id so progress/cover saves never reload the PDF.
   useEffect(() => {
     let cancelled = false;
     let loadingTask: ReturnType<typeof pdfjsLib.getDocument> | null = null;
@@ -166,6 +178,19 @@ export function PdfReader({ doc }: PdfReaderProps) {
       setLoading(true);
       setError(null);
       restoredRef.current = false;
+
+      const snapshot = useLibraryStore
+        .getState()
+        .documents.find((d) => d.id === doc.id);
+      let startPage = 1;
+      if (snapshot?.lastLocation) {
+        try {
+          const parsed = JSON.parse(snapshot.lastLocation) as SavedLocation;
+          if (parsed.page && parsed.page >= 1) startPage = parsed.page;
+        } catch {
+          // Ignore invalid JSON.
+        }
+      }
 
       try {
         const bytes = await readDocumentBytes(doc.id);
@@ -186,7 +211,7 @@ export function PdfReader({ doc }: PdfReaderProps) {
           setBasePageSize({ width: vp.width, height: vp.height });
         }
 
-        const safeInitial = Math.min(initialPage, loadedDoc.numPages);
+        const safeInitial = Math.min(startPage, loadedDoc.numPages);
         initSession(doc.id, {
           currentPage: safeInitial,
           totalPages: loadedDoc.numPages,
@@ -201,7 +226,7 @@ export function PdfReader({ doc }: PdfReaderProps) {
         await loadBookmarks(doc.id);
 
         // Generate a real cover thumbnail for PDFs that don't have one yet.
-        if (!doc.coverPath) {
+        if (!snapshot?.coverPath) {
           const thumbScale = 360 / vp.width;
           const thumbVp = firstPage.getViewport({ scale: thumbScale });
           const offscreen = document.createElement("canvas");
@@ -242,7 +267,7 @@ export function PdfReader({ doc }: PdfReaderProps) {
         void loadingTask.destroy();
       }
     };
-  }, [doc.coverPath, doc.id, initSession, initialPage, loadBookmarks, setOutline]);
+  }, [doc.id, initSession, loadBookmarks, setOutline]);
 
   const effectiveScale = useMemo(() => {
     if (pdfZoomMode === "fit-width") {
@@ -306,6 +331,8 @@ export function PdfReader({ doc }: PdfReaderProps) {
   useEffect(() => {
     const jump = session?.pendingJump;
     if (!jump || typeof jump.page !== "number") return;
+    if (handledJumpNonceRef.current === jump.nonce) return;
+    handledJumpNonceRef.current = jump.nonce;
     jumpToPage(jump.page, false);
   }, [jumpToPage, session?.pendingJump]);
 
@@ -339,7 +366,7 @@ export function PdfReader({ doc }: PdfReaderProps) {
             }
           }
         }
-        if (bestPage && bestPage !== currentPage) {
+        if (bestPage && bestPage !== currentPageRef.current) {
           setPageInput(String(bestPage));
           persistProgress(bestPage, totalPages);
         }
@@ -352,7 +379,7 @@ export function PdfReader({ doc }: PdfReaderProps) {
     });
 
     return () => observer.disconnect();
-  }, [currentPage, pdf, pdfViewMode, persistProgress, totalPages]);
+  }, [pdf, pdfViewMode, persistProgress, totalPages]);
 
   // Ctrl+F toggles in-document search.
   useEffect(() => {
@@ -741,7 +768,7 @@ export function PdfReader({ doc }: PdfReaderProps) {
         ) : pdf ? (
           <div className="flex flex-col items-center gap-5">
             {visiblePages.map((p) => {
-              const nearViewport = Math.abs(p - currentPage) <= 3;
+              const nearViewport = Math.abs(p - currentPage) <= 5;
               return (
                 <div
                   key={p}
