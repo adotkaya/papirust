@@ -58,6 +58,10 @@ export default function App() {
   }, [clearToast, toast]);
 
   const activeTab = tabs.find((t) => t.id === activeTabId) ?? tabs[0];
+  const openDocTabs = tabs.filter(
+    (t) => t.type === "document" && Boolean(t.documentId),
+  );
+  const hasAnalyticsTab = tabs.some((t) => t.type === "analytics");
 
   return (
     <div className="relative flex h-screen w-screen overflow-hidden bg-[var(--bg-canvas)] text-[var(--text-primary)]">
@@ -78,16 +82,29 @@ export default function App() {
             </>
           )}
 
-          <main className="min-w-0 flex-1 overflow-hidden bg-[var(--bg-canvas)]">
-            {activeTab?.type === "analytics" ? (
-              <AnalyticsView />
-            ) : activeTab?.type === "document" && activeTab.documentId ? (
-              <ErrorBoundary label="Reader" key={activeTab.documentId}>
-                <DocumentReader documentId={activeTab.documentId} />
-              </ErrorBoundary>
-            ) : (
+          <main className="relative min-w-0 flex-1 overflow-hidden bg-[var(--bg-canvas)]">
+            <div className={activeTab?.type === "library" ? "h-full w-full" : "hidden"}>
               <LibraryView />
+            </div>
+
+            {hasAnalyticsTab && (
+              <div
+                className={activeTab?.type === "analytics" ? "h-full w-full" : "hidden"}
+              >
+                <AnalyticsView />
+              </div>
             )}
+
+            {openDocTabs.map((tab) => {
+              const isActive = tab.id === activeTab?.id;
+              return (
+                <div key={tab.id} className={isActive ? "h-full w-full" : "hidden"}>
+                  <ErrorBoundary label="Reader">
+                    <DocumentReader documentId={tab.documentId!} isActive={isActive} />
+                  </ErrorBoundary>
+                </div>
+              );
+            })}
           </main>
 
           {rightPaneOpen && (

@@ -40,6 +40,7 @@ import { HighlightToolbar } from "../HighlightToolbar";
 
 interface EpubReaderProps {
   doc: DocumentItem;
+  isActive?: boolean;
 }
 
 const SURFACES: Array<{ id: ReaderSurface; label: string }> = [
@@ -76,7 +77,7 @@ function getEpubSurfaceColors(
   }
 }
 
-export function EpubReader({ doc }: EpubReaderProps) {
+export function EpubReader({ doc, isActive = true }: EpubReaderProps) {
   const appTheme = useWorkspaceStore((s) => s.theme);
   const readerSurface = useReaderStore((s) => s.readerSurface);
   const epubFontFamily = useReaderStore((s) => s.epubFontFamily);
@@ -306,6 +307,7 @@ export function EpubReader({ doc }: EpubReaderProps) {
 
   // Reader keyboard shortcuts: search, font zoom, and chapter skipping.
   useEffect(() => {
+    if (!isActive) return;
     const isTypingTarget = (el: EventTarget | null): boolean => {
       if (!(el instanceof HTMLElement)) return false;
       const tag = el.tagName;
@@ -370,7 +372,7 @@ export function EpubReader({ doc }: EpubReaderProps) {
 
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [currentSpineIndex, epubFontSize, goToChapter, setEpubFontSize]);
+  }, [currentSpineIndex, epubFontSize, goToChapter, isActive, setEpubFontSize]);
 
   useEffect(() => {
     if (!searchOpen || !searchQuery.trim() || !articleRef.current) {

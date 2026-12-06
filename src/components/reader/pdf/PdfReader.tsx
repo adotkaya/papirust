@@ -57,6 +57,7 @@ import { PdfSplitPeek } from "./PdfSplitPeek";
 
 interface PdfReaderProps {
   doc: DocumentItem;
+  isActive?: boolean;
 }
 
 const SURFACES: Array<{ id: ReaderSurface; label: string }> = [
@@ -105,7 +106,9 @@ async function resolvePdfOutline(pdf: PDFDocumentProxy): Promise<OutlineItem[]> 
   return mapItems(rawOutline);
 }
 
-export function PdfReader({ doc }: PdfReaderProps) {
+export function PdfReader({ doc, isActive = true }: PdfReaderProps) {
+  const isActiveRef = useRef(isActive);
+  isActiveRef.current = isActive;
   const appTheme = useWorkspaceStore((s) => s.theme);
   const readerSurface = useReaderStore((s) => s.readerSurface);
   const pdfViewMode = useReaderStore((s) => s.pdfViewMode);
@@ -193,9 +196,11 @@ export function PdfReader({ doc }: PdfReaderProps) {
     const el = viewportRef.current;
     if (!el) return;
     const ro = new ResizeObserver((entries) => {
+      if (!isActiveRef.current) return;
       for (const entry of entries) {
         const w = Math.round(entry.contentRect.width);
         const h = Math.round(entry.contentRect.height);
+        if (w < 100 || h < 100) continue;
         setContainerSize((prev) =>
           Math.abs(w - prev.width) > 16 || Math.abs(h - prev.height) > 16
             ? { width: w, height: h }
@@ -366,7 +371,7 @@ export function PdfReader({ doc }: PdfReaderProps) {
 
   // Pre-render the next page(s) in the background for instant page-turn in single/two-page modes.
   useEffect(() => {
-    if (!pdf || loading || pdfViewMode === "continuous" || totalPages <= 1) return;
+    if (!isActive || !pdf || loading || pdfViewMode === "continuous" || totalPages <= 1) return;
 
     const targets: number[] = [];
     if (pdfViewMode === "single") {
@@ -460,6 +465,7 @@ export function PdfReader({ doc }: PdfReaderProps) {
     currentPage,
     doc.id,
     effectiveScale,
+    isActive,
     loading,
     pdf,
     pdfMarginCrop,
@@ -538,7 +544,7 @@ export function PdfReader({ doc }: PdfReaderProps) {
 
     const observer = new IntersectionObserver(
       (entries) => {
-        if (Date.now() < programmaticScrollUntilRef.current) return;
+        if (!isActiveRef.current || Date.now() < programmaticScrollUntilRef.current) return;
         let bestPage: number | null = null;
         let bestRatio = 0;
         for (const entry of entries) {
@@ -567,6 +573,7 @@ export function PdfReader({ doc }: PdfReaderProps) {
 
   // Reader keyboard & Ctrl+Wheel shortcuts: search, zoom, and page skipping.
   useEffect(() => {
+    if (!isActive) return;
     const isTypingTarget = (el: EventTarget | null): boolean => {
       if (!(el instanceof HTMLElement)) return false;
       const tag = el.tagName;
@@ -654,7 +661,7 @@ export function PdfReader({ doc }: PdfReaderProps) {
       window.removeEventListener("keydown", onKeyDown);
       viewportEl?.removeEventListener("wheel", onWheel);
     };
-  }, [currentPage, effectiveScale, jumpToPage, pdfViewMode, setPdfScale, setPdfZoomMode]);
+  }, [currentPage, effectiveScale, isActive, jumpToPage, pdfViewMode, setPdfScale, setPdfZoomMode]);
 
   const runSearch = async (e: React.FormEvent) => {
     e.preventDefault();

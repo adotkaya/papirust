@@ -3,7 +3,13 @@ import { useLibraryStore } from "../../stores/useLibraryStore";
 import { EpubReader } from "./epub/EpubReader";
 import { PdfReader } from "./pdf/PdfReader";
 
-export function DocumentReader({ documentId }: { documentId: string }) {
+export function DocumentReader({
+  documentId,
+  isActive = true,
+}: {
+  documentId: string;
+  isActive?: boolean;
+}) {
   const doc = useLibraryStore((s) =>
     s.documents.find((d) => d.id === documentId),
   );
@@ -31,5 +37,9 @@ export function DocumentReader({ documentId }: { documentId: string }) {
     );
   }
 
-  return doc.format === "epub" ? <EpubReader doc={doc} /> : <PdfReader doc={doc} />;
+  return doc.format === "epub" ? (
+    <EpubReader doc={doc} isActive={isActive} />
+  ) : (
+    <PdfReader doc={doc} isActive={isActive} />
+  );
 }
