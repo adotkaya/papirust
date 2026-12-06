@@ -632,6 +632,343 @@ fn sanitize_and_rewrite_html(
     html
 }
 
+fn sanitize_and_scope_css(raw_css: &str) -> String {
+    let mut css = if let Ok(re) = Regex::new(r"(?s)/\*.*?\*/") {
+        re.replace_all(raw_css, "").into_owned()
+    } else {
+        raw_css.to_string()
+    };
+
+    // Drop @import / @charset / @namespace statements.
+    if let Ok(re) = Regex::new(r"(?im)@(?:import|charset|namespace)\b[^;]*;") {
+        css = re.replace_all(&css, "").into_owned();
+    }
+
+    // Drop @page / @font-face blocks.
+    if let Ok(re) = Regex::new(r"(?is)@(?:page|font-face)\b[^{]*\{[^{}]*\}") {
+        css = re.replace_all(&css, "").into_owned();
+    }
+
+    // Drop nested @media / @supports wrappers so simple rule parser stays flat.
+    if let Ok(re) = Regex::new(r"(?is)@[a-z-]+\b[^{]*\{(?:[^{}]*\{[^{}]*\})*[^{}]*\}") {
+        css = re.replace_all(&css, "").into_owned();
+    }
+
+    let rule_re = match Regex::new(r"(?s)([^{}@]+?)\{([^{}]*)\}") {
+        Ok(r) => r,
+        Err(_) => return String::new(),
+    };
+
+    const ALLOWED_PROPS: &[&str] = &[
+        "margin-left",
+        "margin-right",
+        "padding-left",
+        "padding-right",
+        "text-indent",
+        "text-align",
+        "font-weight",
+        "font-style",
+        "text-decoration",
+        "list-style",
+        "list-style-type",
+        "vertical-align",
+        "white-space",
+        "text-transform",
+        "letter-spacing",
+    ];
+
+    let mut out = String::new();
+    for cap in rule_re.captures_iter(&css) {
+        let raw_selectors = cap[1].trim();
+        let raw_body = cap[2].trim();
+        if raw_selectors.is_empty() || raw_body.is_empty() {
+            continue;
+        }
+
+        let mut safe_decls: Vec<String> = Vec::new();
+        for decl in raw_body.split(';') {
+            let Some((prop_raw, val_raw)) = decl.split_once(':') else {
+                continue;
+            };
+            let prop = prop_raw.trim().to_ascii_lowercase();
+            let val = val_raw.trim();
+            if val.is_empty() {
+                continue;
+            }
+            let val_lower = val.to_ascii_lowercase();
+            if val_lower.contains("url(")
+                || val_lower.contains("expression(")
+                || val_lower.contains("@import")
+                || val_lower.contains("javascript:")
+                || val_lower.contains("</style")
+            {
+                continue;
+            }
+
+            if prop == "margin" {
+                let parts: Vec<&str> = val.split_whitespace().collect();
+                let (mr, ml) = match parts.len() {
+                    1 => (Some(parts[0]), Some(parts[0])),
+                    2 => (Some(parts[1]), Some(parts[1])),
+                    3 => (Some(parts[1]), Some(parts[1])),
+                    4 => (Some(parts[1]), Some(parts[3])),
+                    _ => (None, None),
+                };
+                if let Some(left) = ml {
+                    if !matches!(left, "0" | "0px" | "0em" | "0pt" | "0rem") {
+                        safe_decls.push(format!("margin-left: {left}"));
+                    }
+                }
+                if let Some(right) = mr {
+                    if !matches!(right, "0" | "0px" | "0em" | "0pt" | "0rem") {
+                        safe_decls.push(format!("margin-right: {right}"));
+                    }
+                }
+                continue;
+            }
+
+            if ALLOWED_PROPS.contains(&prop.as_str()) {
+                safe_decls.push(format!("{prop}: {val}"));
+            }
+        }
+
+        if safe_decls.is_empty() {
+            continue;
+        }
+
+        let scoped_selectors: Vec<String> = raw_selectors
+            .split(',')
+            .filter_map(|sel| {
+                let s = sel.trim();
+                if s.is_empty()
+                    || matches!(s.to_ascii_lowercase().as_str(), "html" | "body" | "*" | ":root")
+                {
+                    return None;
+                }
+                Some(format!(".epub-content {s}"))
+            })
+            .collect();
+
+        if scoped_selectors.is_empty() {
+            continue;
+        }
+
+        let rule = format!("{} {{ {}; }}\n", scoped_selectors.join(", "), safe_decls.join("; "));
+        if out.len() + rule.len() > 64 * 1024 {
+            break;
+        }
+        out.push_str(&rule);
+    }
+
+    out
+}
+
+fn extract_safe_scoped_css(
+    raw_xhtml: &str,
+    archive: &mut ZipArchive<File>,
+    chapter_dir: &str,
+) -> String {
+    let mut combined = String::new();
+
+    if let Ok(link_re) = Regex::new(r#"(?is)<link\b[^>]*>"#) {
+        let href_re = Regex::new(r#"(?is)\bhref\s*=\s*["']([^"']+)["']"#).ok();
+        let rel_re = Regex::new(r#"(?is)\brel\s*=\s*["']([^"']+)["']"#).ok();
+        for m in link_re.find_iter(raw_xhtml) {
+            let tag = m.as_str();
+            let is_css_rel = rel_re
+                .as_ref()
+                .and_then(|r| r.captures(tag))
+                .map(|c| c[1].to_ascii_lowercase().contains("stylesheet"))
+                .unwrap_or(false);
+            if let Some(href) = href_re
+                .as_ref()
+                .and_then(|r| r.captures(tag))
+                .and_then(|c| c.get(1))
+                .map(|m| m.as_str().trim())
+            {
+                if is_css_rel || href.to_ascii_lowercase().ends_with(".css") {
+                    let zip_path = resolve_zip_path(chapter_dir, href);
+                    if let Some(css_text) = read_zip_string(archive, &zip_path) {
+                        combined.push_str(&css_text);
+                        combined.push('\n');
+                    }
+                }
+            }
+        }
+    }
+
+    if let Ok(style_re) = Regex::new(r"(?is)<style\b[^>]*>(.*?)</style>") {
+        for cap in style_re.captures_iter(raw_xhtml) {
+            combined.push_str(&cap[1]);
+            combined.push('\n');
+        }
+    }
+
+    if combined.is_empty() {
+        return String::new();
+    }
+    sanitize_and_scope_css(&combined)
+}
+
+fn extract_attr(attrs: &str, name: &str) -> Option<String> {
+    let pattern = format!(r#"(?is)\b{name}\s*=\s*(?:"([^"]*)"|'([^']*)')"#);
+    let re = Regex::new(&pattern).ok()?;
+    let cap = re.captures(attrs)?;
+    cap.get(1)
+        .or_else(|| cap.get(2))
+        .map(|m| m.as_str().trim().to_string())
+}
+
+fn looks_like_code_line(inner: &str, plain: &str) -> bool {
+    if inner.matches("<span").count() >= 3 {
+        return true;
+    }
+    let trimmed = plain.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    trimmed.starts_with('{')
+        || trimmed.starts_with('}')
+        || trimmed.starts_with("//")
+        || trimmed.ends_with('{')
+        || trimmed.ends_with(';')
+        || trimmed.contains(":=")
+}
+
+fn has_block_child(inner: &str) -> bool {
+    let lower = inner.to_ascii_lowercase();
+    ["<img", "<table", "<pre", "<h1", "<h2", "<h3", "<h4", "<hr", "<div", "<ul", "<ol", "<li"]
+        .iter()
+        .any(|tag| lower.contains(tag))
+}
+
+fn reflow_pdf_converted_html(body_html: &str) -> String {
+    let mut html = body_html.to_string();
+    if let Ok(spacer_re) =
+        Regex::new(r"(?is)<p\b[^>]*>(?:\s|&nbsp;|&#160;|\u{00a0})*</p>")
+    {
+        html = spacer_re
+            .replace_all(&html, r#"<div class="epub-reflow-break"></div>"#)
+            .into_owned();
+    }
+
+    let p_re = match Regex::new(r"(?is)<p\b([^>]*)>(.*?)</p>") {
+        Ok(r) => r,
+        Err(_) => return format!(r#"<div class="epub-pdf-reflow">{html}</div>"#),
+    };
+
+    #[derive(Clone)]
+    struct ParaBlock {
+        attrs: String,
+        class_name: String,
+        id_attr: Option<String>,
+        inner: String,
+        plain: String,
+    }
+
+    enum Token {
+        Raw(String),
+        Para(ParaBlock),
+    }
+
+    let mut tokens: Vec<Token> = Vec::new();
+    let mut last = 0;
+    for cap in p_re.captures_iter(&html) {
+        let m = cap.get(0).unwrap();
+        if m.start() > last {
+            let between = &html[last..m.start()];
+            if !between.trim().is_empty() {
+                tokens.push(Token::Raw(between.to_string()));
+            }
+        }
+        let attrs = cap[1].to_string();
+        let inner = cap[2].to_string();
+        let class_name = extract_attr(&attrs, "class").unwrap_or_default();
+        let id_attr = extract_attr(&attrs, "id");
+        let plain = strip_xml_tags(&inner);
+        tokens.push(Token::Para(ParaBlock {
+            attrs,
+            class_name,
+            id_attr,
+            inner,
+            plain,
+        }));
+        last = m.end();
+    }
+    if last < html.len() {
+        let tail = &html[last..];
+        if !tail.trim().is_empty() {
+            tokens.push(Token::Raw(tail.to_string()));
+        }
+    }
+
+    let mut merged: Vec<Token> = Vec::with_capacity(tokens.len());
+    for tok in tokens {
+        match tok {
+            Token::Raw(raw) => merged.push(Token::Raw(raw)),
+            Token::Para(next_p) => {
+                let can_merge = if let Some(Token::Para(prev_p)) = merged.last() {
+                    let prev_trimmed = prev_p.plain.trim_end();
+                    prev_p.class_name == next_p.class_name
+                        && prev_trimmed.chars().count() >= 42
+                        && !prev_trimmed.ends_with(':')
+                        && !has_block_child(&prev_p.inner)
+                        && !has_block_child(&next_p.inner)
+                        && !looks_like_code_line(&prev_p.inner, &prev_p.plain)
+                        && !looks_like_code_line(&next_p.inner, &next_p.plain)
+                } else {
+                    false
+                };
+
+                if can_merge {
+                    if let Some(Token::Para(prev_p)) = merged.last_mut() {
+                        let prev_trimmed = prev_p.plain.trim_end();
+                        let join_hyphen = prev_trimmed.ends_with('-')
+                            && prev_trimmed
+                                .chars()
+                                .rev()
+                                .nth(1)
+                                .map(|c| c.is_ascii_alphabetic())
+                                .unwrap_or(false);
+
+                        if !join_hyphen {
+                            prev_p.inner.push(' ');
+                        }
+                        if let Some(ref anchor_id) = next_p.id_attr {
+                            prev_p
+                                .inner
+                                .push_str(&format!(r#"<span id="{anchor_id}"></span>"#));
+                        }
+                        prev_p.inner.push_str(next_p.inner.trim_start());
+                        prev_p.plain = strip_xml_tags(&prev_p.inner);
+                        continue;
+                    }
+                }
+                merged.push(Token::Para(next_p));
+            }
+        }
+    }
+
+    let mut out = String::from(r#"<div class="epub-pdf-reflow">"#);
+    for tok in merged {
+        match tok {
+            Token::Raw(r) => {
+                out.push_str(&r);
+                out.push('\n');
+            }
+            Token::Para(p) => {
+                out.push_str("<p");
+                out.push_str(&p.attrs);
+                out.push('>');
+                out.push_str(&p.inner);
+                out.push_str("</p>\n");
+            }
+        }
+    }
+    out.push_str("</div>");
+    out
+}
+
 pub fn load_epub_chapter(
     path: &Path,
     doc_id: &str,
@@ -658,7 +995,9 @@ pub fn load_epub_chapter(
         .unwrap_or("");
 
     let raw_xhtml = read_zip_string(&mut archive, &zip_entry).ok_or(FormatError::Unsupported)?;
-    let html = sanitize_and_rewrite_html(&raw_xhtml, chapter_dir, doc_id, asset_base_url);
+    let is_pdf_reflow = raw_xhtml.contains("PDF Reflow conversion");
+    let scoped_css = extract_safe_scoped_css(&raw_xhtml, &mut archive, chapter_dir);
+    let mut html = sanitize_and_rewrite_html(&raw_xhtml, chapter_dir, doc_id, asset_base_url);
 
     let title_re = Regex::new(r"(?is)<h[1-3][^>]*>(.*?)</h[1-3]>").ok();
     let title = title_re
@@ -667,6 +1006,13 @@ pub fn load_epub_chapter(
         .map(|m| strip_xml_tags(m.as_str()))
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| format!("Chapter {}", spine_index + 1));
+
+    if is_pdf_reflow {
+        html = reflow_pdf_converted_html(&html);
+    }
+    if !scoped_css.is_empty() {
+        html = format!("<style>{scoped_css}</style>\n{html}");
+    }
 
     Ok(EpubChapter {
         spine_index,
@@ -807,5 +1153,43 @@ mod tests {
         assert!(!out.contains("<script"));
         assert!(!out.contains("onclick"));
         assert!(out.contains("http://papirust-epub.localhost/doc-9/OEBPS/images/fig1.png"));
+    }
+
+    #[test]
+    fn sanitize_and_scope_css_keeps_safe_layout_and_drops_theme_overrides() {
+        let css = r#"
+            @page { margin: 5pt; }
+            body { color: #000; background: #fff; font-family: Arial; }
+            .calibre18 { display: block; margin: 1em 0 1em 2em; font-style: italic; color: red; }
+            .evil { background-image: url(https://evil.test/x.png); font-size: 99px; }
+        "#;
+        let scoped = sanitize_and_scope_css(css);
+        assert!(scoped.contains(".epub-content .calibre18"));
+        assert!(scoped.contains("margin-left: 2em"));
+        assert!(scoped.contains("font-style: italic"));
+        assert!(!scoped.contains("color:"));
+        assert!(!scoped.contains("background"));
+        assert!(!scoped.contains("font-family"));
+        assert!(!scoped.contains("url("));
+        assert!(!scoped.contains("@page"));
+    }
+
+    #[test]
+    fn reflow_pdf_converted_html_merges_prose_and_preserves_code_and_anchors() {
+        let body = r#"
+<p class="calibre1">Over the years I moved from writing personal scripts in Go, to personal</p>
+<p id="page_7" class="calibre1">projects, until I found myself working on a many-hundreds-of-thousands-</p>
+<p class="calibre1">of-lines project professionally.</p>
+<p class="calibre6">&nbsp;</p>
+<p class="calibre11"><span class="calibre22">printSum</span> <span class="calibre22">:=</span> <span class="calibre22">func</span><span class="calibre22">() {</span></p>
+<p class="calibre18"><span class="calibre22">defer</span> <span class="calibre22">wg</span><span class="calibre22">.</span><span class="calibre22">Done</span><span class="calibre22">()</span></p>
+"#;
+        let out = reflow_pdf_converted_html(body);
+        assert!(out.contains(r#"<div class="epub-pdf-reflow">"#));
+        assert!(out.contains(r#"<span id="page_7"></span>"#));
+        assert!(out.contains("many-hundreds-of-thousands-of-lines project professionally."));
+        assert!(out.contains(r#"<div class="epub-reflow-break"></div>"#));
+        assert!(out.contains(r#"<p class="calibre11">"#));
+        assert!(out.contains(r#"<p class="calibre18">"#));
     }
 }

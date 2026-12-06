@@ -181,6 +181,39 @@ body,
   text-underline-offset: 2px;
 }
 
+.epub-content a:not([href]) {
+  color: inherit;
+  text-decoration: none;
+}
+
+.epub-content ul {
+  list-style-type: disc;
+  padding-left: 1.55em;
+  margin: 0 0 1em 0;
+}
+
+.epub-content ol {
+  list-style-type: decimal;
+  padding-left: 1.55em;
+  margin: 0 0 1em 0;
+}
+
+.epub-content li {
+  margin-bottom: 0.35em;
+}
+
+.epub-content li > p {
+  margin-bottom: 0.4em;
+}
+
+.epub-content ul ul,
+.epub-content ol ol,
+.epub-content ul ol,
+.epub-content ol ul {
+  margin-top: 0.35em;
+  margin-bottom: 0.35em;
+}
+
 .epub-content blockquote {
   margin: 1.25em 0;
   padding: 0.25em 0 0.25em 1.1em;
@@ -197,10 +230,88 @@ body,
   border-radius: 6px;
 }
 
-.epub-content pre,
-.epub-content code {
+.epub-content pre {
   font-family: var(--font-mono);
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  padding: 0.85em 1.05em;
+  overflow-x: auto;
+  line-height: 1.5;
+  margin: 1.15em 0;
+  white-space: pre;
+  tab-size: 4;
+}
+
+.epub-content pre code {
+  font-family: var(--font-mono);
+  background: transparent;
+  padding: 0;
+  border-radius: 0;
+  font-size: 0.86em;
+}
+
+.epub-content :not(pre) > code {
+  font-family: var(--font-mono);
+  background-color: var(--bg-elevated);
+  padding: 0.1em 0.35em;
+  border-radius: 4px;
   font-size: 0.88em;
+}
+
+.epub-content aside {
+  margin: 1.25em 0;
+  padding: 0.85em 1.1em;
+  border-left: 3px solid var(--accent);
+  background-color: var(--bg-surface);
+  border-radius: 0 8px 8px 0;
+}
+
+.epub-content figure {
+  margin: 1.4em 0;
+  text-align: center;
+}
+
+.epub-content figcaption {
+  margin-top: 0.5em;
+  font-size: 0.86em;
+  color: var(--text-secondary);
+}
+
+.epub-content hr {
+  border: none;
+  border-top: 1px solid var(--border-subtle);
+  margin: 1.6em 0;
+}
+
+.epub-content sup,
+.epub-content sub {
+  font-size: 0.75em;
+  line-height: 0;
+}
+
+.epub-content dt {
+  font-weight: 600;
+  margin-top: 0.85em;
+}
+
+.epub-content dd {
+  margin-left: 1.4em;
+  margin-bottom: 0.5em;
+}
+
+/* PDF-converted EPUB reflow smoothing */
+.epub-pdf-reflow p {
+  margin-top: 0;
+  margin-bottom: 0.3em;
+}
+
+.epub-pdf-reflow .epub-reflow-break {
+  height: 0.7em;
+}
+
+.epub-pdf-reflow img {
+  margin: 0.6em auto;
 }
 
 .epub-content table {
