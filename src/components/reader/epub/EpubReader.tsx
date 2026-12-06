@@ -16,9 +16,14 @@ import {
   getEpubManifest,
   saveReadingProgress,
 } from "../../../lib/tauri";
+import { useAnnotationStore } from "../../../stores/useAnnotationStore";
 import { useLibraryStore } from "../../../stores/useLibraryStore";
 import { useReaderStore } from "../../../stores/useReaderStore";
 import { useWorkspaceStore } from "../../../stores/useWorkspaceStore";
+import type {
+  EpubHighlightLocation,
+  HighlightColor,
+} from "../../../types/annotations";
 import type { DocumentItem } from "../../../types/library";
 import type {
   EpubChapter,
@@ -28,6 +33,7 @@ import type {
   ReaderSurface,
   SavedLocation,
 } from "../../../types/reader";
+import { HighlightToolbar } from "../HighlightToolbar";
 
 interface EpubReaderProps {
   doc: DocumentItem;
@@ -99,6 +105,18 @@ export function EpubReader({ doc }: EpubReaderProps) {
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [matchCount, setMatchCount] = useState(0);
+  const [pendingSelection, setPendingSelection] = useState<{
+    quote: string;
+    prefix: string;
+    suffix: string;
+    anchorX: number;
+    anchorY: number;
+  } | null>(null);
+
+  const highlights = useAnnotationStore((s) => s.highlightsByDoc[doc.id] ?? []);
+  const focusedHighlightId = useAnnotationStore((s) => s.focusedHighlightId);
+  const addHighlight = useAnnotationStore((s) => s.addHighlight);
+  const setFocusedHighlightId = useAnnotationStore((s) => s.setFocusedHighlightId);
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const articleRef = useRef<HTMLElement>(null);
@@ -210,6 +228,7 @@ export function EpubReader({ doc }: EpubReaderProps) {
 
         setOutline(doc.id, mapTocToOutline(m.toc));
         await loadBookmarks(doc.id);
+        await useAnnotationStore.getState().loadDocumentAnnotations(doc.id);
       } catch (err) {
         if (!cancelled) {
           setError(err instanceof Error ? err.message : "Failed to load EPUB");
@@ -365,9 +384,158 @@ export function EpubReader({ doc }: EpubReaderProps) {
     setMatchCount(count);
   }, [chapter, searchOpen, searchQuery]);
 
-  // Intercept internal chapter links.
+  // Reflow-safe highlight application onto chapter DOM after chapter/highlights change.
+  useEffect(() => {
+    const root = articleRef.current;
+    if (!root || !chapter) return;
+
+    // Unwrap any previously injected highlight marks first.
+    const existingMarks = root.querySelectorAll("mark[data-highlight-id]");
+    existingMarks.forEach((mark) => {
+      const parent = mark.parentNode;
+      if (!parent) return;
+      while (mark.firstChild) {
+        parent.insertBefore(mark.firstChild, mark);
+      }
+      parent.removeChild(mark);
+      parent.normalize();
+    });
+
+    const chapterHighlights = highlights.filter((hl) => {
+      try {
+        const loc = JSON.parse(hl.locationJson) as EpubHighlightLocation;
+        return loc.spineIndex === currentSpineIndex;
+      } catch {
+        return hl.pageNumber === currentSpineIndex + 1;
+      }
+    });
+
+    if (chapterHighlights.length === 0) return;
+
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    const textNodes: Text[] = [];
+    let node = walker.nextNode();
+    while (node) {
+      if (node instanceof Text && node.nodeValue && node.nodeValue.trim().length > 0) {
+        textNodes.push(node);
+      }
+      node = walker.nextNode();
+    }
+
+    for (const hl of chapterHighlights) {
+      let quote = hl.quoteText.trim();
+      let prefix = "";
+      try {
+        const loc = JSON.parse(hl.locationJson) as EpubHighlightLocation;
+        if (loc.quote) quote = loc.quote;
+        prefix = loc.prefix ?? "";
+      } catch {
+        // Fallback to quoteText.
+      }
+      if (!quote) continue;
+
+      for (const textNode of textNodes) {
+        if (!textNode.isConnected) continue;
+        const val = textNode.nodeValue ?? "";
+        let idx = val.indexOf(quote);
+        if (idx === -1) continue;
+
+        if (prefix && idx > 0) {
+          const before = val.slice(Math.max(0, idx - prefix.length), idx);
+          if (before && !before.endsWith(prefix.slice(-8))) {
+            const altIdx = val.indexOf(quote, idx + 1);
+            if (altIdx !== -1) idx = altIdx;
+          }
+        }
+
+        const range = document.createRange();
+        range.setStart(textNode, idx);
+        range.setEnd(textNode, idx + quote.length);
+        const mark = document.createElement("mark");
+        mark.setAttribute("data-highlight-id", hl.id);
+        mark.className = `epub-highlight epub-hl-${hl.color}${
+          focusedHighlightId === hl.id ? " epub-highlight-focused" : ""
+        }`;
+        try {
+          range.surroundContents(mark);
+        } catch {
+          // Skip ranges crossing element boundaries cleanly.
+        }
+        break;
+      }
+    }
+  }, [chapter, currentSpineIndex, focusedHighlightId, highlights]);
+
+  const handleMouseUpArticle = () => {
+    const selection = window.getSelection();
+    if (!selection || selection.isCollapsed || selection.rangeCount === 0) return;
+    const root = articleRef.current;
+    if (!root) return;
+
+    const range = selection.getRangeAt(0);
+    if (!root.contains(range.commonAncestorContainer)) return;
+    const quote = selection.toString().trim();
+    if (!quote) return;
+
+    const containerText = range.startContainer.textContent ?? "";
+    const prefix = containerText.slice(Math.max(0, range.startOffset - 24), range.startOffset);
+    const suffix = containerText.slice(
+      range.endOffset,
+      Math.min(containerText.length, range.endOffset + 24),
+    );
+    const rect = range.getBoundingClientRect();
+    setPendingSelection({
+      quote,
+      prefix,
+      suffix,
+      anchorX: rect.left + rect.width / 2,
+      anchorY: rect.top,
+    });
+  };
+
+  const handleCommitHighlight = async (color: HighlightColor, openNote: boolean) => {
+    if (!pendingSelection) return;
+    const sel = pendingSelection;
+    setPendingSelection(null);
+    window.getSelection()?.removeAllRanges();
+
+    const loc: EpubHighlightLocation = {
+      spineIndex: currentSpineIndex,
+      quote: sel.quote,
+      prefix: sel.prefix,
+      suffix: sel.suffix,
+    };
+    await addHighlight({
+      documentId: doc.id,
+      color,
+      kind: "text",
+      pageNumber: currentSpineIndex + 1,
+      locationJson: JSON.stringify(loc),
+      quoteText: sel.quote,
+      noteMd: "",
+    });
+    if (openNote) {
+      const ws = useWorkspaceStore.getState();
+      if (!ws.rightPaneOpen) ws.toggleRightPane();
+      ws.setRightPaneTab("highlights");
+    }
+  };
+
+  // Intercept internal chapter links and highlight mark clicks.
   const handleArticleClick = (e: React.MouseEvent<HTMLElement>) => {
     const target = e.target as HTMLElement | null;
+    const mark = target?.closest("mark[data-highlight-id]");
+    if (mark) {
+      const hlId = mark.getAttribute("data-highlight-id");
+      if (hlId) {
+        setFocusedHighlightId(hlId);
+        const ws = useWorkspaceStore.getState();
+        if (!ws.rightPaneOpen) ws.toggleRightPane();
+        ws.setRightPaneTab("highlights");
+        return;
+      }
+    }
+
     const anchor = target?.closest("a");
     if (!anchor) return;
     const href = anchor.getAttribute("href");
@@ -674,6 +842,7 @@ export function EpubReader({ doc }: EpubReaderProps) {
             <article
               ref={articleRef}
               onClick={handleArticleClick}
+              onMouseUp={handleMouseUpArticle}
               style={{
                 fontFamily: fontFamilyCss,
                 fontSize: `${epubFontSize}px`,
@@ -707,6 +876,17 @@ export function EpubReader({ doc }: EpubReaderProps) {
           </div>
         ) : null}
       </div>
+
+      {pendingSelection && (
+        <HighlightToolbar
+          x={pendingSelection.anchorX}
+          y={pendingSelection.anchorY}
+          onSelectColor={(color, openNote) =>
+            void handleCommitHighlight(color, openNote)
+          }
+          onClose={() => setPendingSelection(null)}
+        />
+      )}
     </div>
   );
 }

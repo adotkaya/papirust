@@ -9,6 +9,7 @@ import {
   Columns2,
   Crop,
   File,
+  Highlighter,
   Loader2,
   Palette,
   Pin,
@@ -24,12 +25,15 @@ import {
   saveDocumentCover,
   saveReadingProgress,
 } from "../../../lib/tauri";
+import { useAnnotationStore } from "../../../stores/useAnnotationStore";
 import { useLibraryStore } from "../../../stores/useLibraryStore";
 import { useReaderStore } from "../../../stores/useReaderStore";
 import { useWorkspaceStore } from "../../../stores/useWorkspaceStore";
+import type { HighlightColor, NormalizedRect } from "../../../types/annotations";
 import type { DocumentItem } from "../../../types/library";
 import type { OutlineItem, ReaderSurface, SavedLocation } from "../../../types/reader";
-import { PdfPageCanvas } from "./PdfPageCanvas";
+import { HighlightToolbar } from "../HighlightToolbar";
+import { PdfPageCanvas, type PdfSelectionPayload } from "./PdfPageCanvas";
 import { PdfSplitPeek } from "./PdfSplitPeek";
 
 interface PdfReaderProps {
@@ -118,6 +122,17 @@ export function PdfReader({ doc }: PdfReaderProps) {
   const [searchMatches, setSearchMatches] = useState<number[]>([]);
   const [searchIdx, setSearchIdx] = useState(0);
   const [searching, setSearching] = useState(false);
+  const [pendingSelection, setPendingSelection] = useState<PdfSelectionPayload | null>(
+    null,
+  );
+
+  const highlights = useAnnotationStore((s) => s.highlightsByDoc[doc.id] ?? []);
+  const focusedHighlightId = useAnnotationStore((s) => s.focusedHighlightId);
+  const areaSelectMode = useAnnotationStore((s) => s.areaSelectMode);
+  const addHighlight = useAnnotationStore((s) => s.addHighlight);
+  const setFocusedHighlightId = useAnnotationStore((s) => s.setFocusedHighlightId);
+  const toggleAreaSelectMode = useAnnotationStore((s) => s.toggleAreaSelectMode);
+  const setAreaSelectMode = useAnnotationStore((s) => s.setAreaSelectMode);
 
   const viewportRef = useRef<HTMLDivElement>(null);
   const pageRefs = useRef<Record<number, HTMLDivElement | null>>({});
@@ -228,6 +243,7 @@ export function PdfReader({ doc }: PdfReaderProps) {
           setOutline(doc.id, outline);
         }
         await loadBookmarks(doc.id);
+        await useAnnotationStore.getState().loadDocumentAnnotations(doc.id);
 
         // Generate a real cover thumbnail for PDFs that don't have one yet.
         if (!snapshot?.coverPath) {
@@ -518,6 +534,50 @@ export function PdfReader({ doc }: PdfReaderProps) {
     jumpToPage(searchMatches[nextIdx], true);
   };
 
+  const handleCommitTextHighlight = async (color: HighlightColor, openNote: boolean) => {
+    if (!pendingSelection) return;
+    const sel = pendingSelection;
+    setPendingSelection(null);
+    window.getSelection()?.removeAllRanges();
+    await addHighlight({
+      documentId: doc.id,
+      color,
+      kind: "text",
+      pageNumber: sel.pageNumber,
+      locationJson: JSON.stringify({ page: sel.pageNumber, rects: sel.rects }),
+      quoteText: sel.quoteText,
+      noteMd: "",
+    });
+    if (openNote) {
+      const ws = useWorkspaceStore.getState();
+      if (!ws.rightPaneOpen) ws.toggleRightPane();
+      ws.setRightPaneTab("highlights");
+    }
+  };
+
+  const handleCreateAreaHighlight = async (pageNumber: number, rect: NormalizedRect) => {
+    setAreaSelectMode(false);
+    await addHighlight({
+      documentId: doc.id,
+      color: "amber",
+      kind: "area",
+      pageNumber,
+      locationJson: JSON.stringify({ page: pageNumber, rects: [rect] }),
+      quoteText: `Figure / Area on p. ${pageNumber}`,
+      noteMd: "",
+    });
+    const ws = useWorkspaceStore.getState();
+    if (!ws.rightPaneOpen) ws.toggleRightPane();
+    ws.setRightPaneTab("highlights");
+  };
+
+  const handleSelectHighlight = (highlightId: string) => {
+    setFocusedHighlightId(highlightId);
+    const ws = useWorkspaceStore.getState();
+    if (!ws.rightPaneOpen) ws.toggleRightPane();
+    ws.setRightPaneTab("highlights");
+  };
+
   const visiblePages = useMemo(() => {
     if (totalPages <= 0) return [];
     if (pdfViewMode === "single") return [currentPage];
@@ -663,8 +723,21 @@ export function PdfReader({ doc }: PdfReaderProps) {
           </button>
         </div>
 
-        {/* Right: Margin Crop, Pin Peek, Surface, Bookmark, Search */}
+        {/* Right: Area Highlight, Margin Crop, Pin Peek, Surface, Bookmark, Search */}
         <div className="relative flex items-center gap-1">
+          <button
+            type="button"
+            title="Draw box highlight over figure or equation"
+            onClick={toggleAreaSelectMode}
+            className={`rounded p-1.5 transition-colors ${
+              areaSelectMode
+                ? "bg-[var(--accent-soft)] text-[var(--accent)]"
+                : "text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
+            }`}
+          >
+            <Highlighter className="h-3.5 w-3.5" />
+          </button>
+
           <button
             type="button"
             title="Auto margin-crop"
@@ -839,6 +912,12 @@ export function PdfReader({ doc }: PdfReaderProps) {
                 marginCrop={pdfMarginCrop}
                 surface={readerSurface}
                 appTheme={appTheme}
+                highlights={highlights}
+                focusedHighlightId={focusedHighlightId}
+                areaSelectMode={areaSelectMode}
+                onTextSelection={setPendingSelection}
+                onCreateAreaHighlight={handleCreateAreaHighlight}
+                onSelectHighlight={handleSelectHighlight}
               />
             ))}
           </div>
@@ -851,6 +930,12 @@ export function PdfReader({ doc }: PdfReaderProps) {
               marginCrop={pdfMarginCrop}
               surface={readerSurface}
               appTheme={appTheme}
+              highlights={highlights}
+              focusedHighlightId={focusedHighlightId}
+              areaSelectMode={areaSelectMode}
+              onTextSelection={setPendingSelection}
+              onCreateAreaHighlight={handleCreateAreaHighlight}
+              onSelectHighlight={handleSelectHighlight}
             />
           </div>
         ) : pdf ? (
@@ -882,6 +967,12 @@ export function PdfReader({ doc }: PdfReaderProps) {
                       marginCrop={pdfMarginCrop}
                       surface={readerSurface}
                       appTheme={appTheme}
+                      highlights={highlights}
+                      focusedHighlightId={focusedHighlightId}
+                      areaSelectMode={areaSelectMode}
+                      onTextSelection={setPendingSelection}
+                      onCreateAreaHighlight={handleCreateAreaHighlight}
+                      onSelectHighlight={handleSelectHighlight}
                     />
                   ) : (
                     <div className="h-full w-full rounded-sm border border-[var(--border-subtle)] bg-[var(--bg-surface)]/40" />
@@ -904,6 +995,16 @@ export function PdfReader({ doc }: PdfReaderProps) {
           onChangePage={(p) => setPinnedPage(doc.id, p)}
           onJumpMain={(p) => jumpToPage(p, true)}
           onClose={() => setPinnedPage(doc.id, null)}
+        />
+      )}
+      {pendingSelection && (
+        <HighlightToolbar
+          x={pendingSelection.anchorX}
+          y={pendingSelection.anchorY}
+          onSelectColor={(color, openNote) =>
+            void handleCommitTextHighlight(color, openNote)
+          }
+          onClose={() => setPendingSelection(null)}
         />
       )}
     </div>
