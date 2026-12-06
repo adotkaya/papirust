@@ -381,17 +381,68 @@ export function PdfReader({ doc }: PdfReaderProps) {
     return () => observer.disconnect();
   }, [pdf, pdfViewMode, persistProgress, totalPages]);
 
-  // Ctrl+F toggles in-document search.
+  // Reader keyboard & Ctrl+Wheel shortcuts: search, zoom, and page skipping.
   useEffect(() => {
+    const isTypingTarget = (el: EventTarget | null): boolean => {
+      if (!(el instanceof HTMLElement)) return false;
+      const tag = el.tagName;
+      return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || el.isContentEditable;
+    };
+
     const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f") {
+      const mod = e.ctrlKey || e.metaKey;
+      if (mod) {
+        const key = e.key.toLowerCase();
+        if (key === "f") {
+          e.preventDefault();
+          setSearchOpen((v) => !v);
+          return;
+        }
+        if (e.key === "=" || e.key === "+" || e.code === "NumpadAdd") {
+          e.preventDefault();
+          setPdfScale(effectiveScale + 0.15);
+          return;
+        }
+        if (e.key === "-" || e.key === "_" || e.code === "NumpadSubtract") {
+          e.preventDefault();
+          setPdfScale(effectiveScale - 0.15);
+          return;
+        }
+        if (e.key === "0" || e.code === "Numpad0") {
+          e.preventDefault();
+          setPdfZoomMode("fit-width");
+          return;
+        }
+        return;
+      }
+
+      if (e.altKey || isTypingTarget(e.target)) return;
+
+      const step = pdfViewMode === "two-page" ? 2 : 1;
+      if (e.key === "ArrowRight" || e.key === "PageDown") {
         e.preventDefault();
-        setSearchOpen((v) => !v);
+        jumpToPage(currentPage + step);
+      } else if (e.key === "ArrowLeft" || e.key === "PageUp") {
+        e.preventDefault();
+        jumpToPage(currentPage - step);
       }
     };
+
+    const viewportEl = viewportRef.current;
+    const onWheel = (e: WheelEvent) => {
+      if (!(e.ctrlKey || e.metaKey)) return;
+      e.preventDefault();
+      const delta = e.deltaY < 0 ? 0.1 : -0.1;
+      setPdfScale(effectiveScale + delta);
+    };
+
     window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, []);
+    viewportEl?.addEventListener("wheel", onWheel, { passive: false });
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      viewportEl?.removeEventListener("wheel", onWheel);
+    };
+  }, [currentPage, effectiveScale, jumpToPage, pdfViewMode, setPdfScale, setPdfZoomMode]);
 
   const runSearch = async (e: React.FormEvent) => {
     e.preventDefault();

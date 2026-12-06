@@ -282,17 +282,55 @@ export function EpubReader({ doc }: EpubReaderProps) {
     goToChapter(jump.spineIndex, jump.scrollRatio ?? 0, false);
   }, [goToChapter, session?.pendingJump]);
 
-  // Ctrl+F in-chapter search.
+  // Reader keyboard shortcuts: search, font zoom, and chapter skipping.
   useEffect(() => {
+    const isTypingTarget = (el: EventTarget | null): boolean => {
+      if (!(el instanceof HTMLElement)) return false;
+      const tag = el.tagName;
+      return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || el.isContentEditable;
+    };
+
     const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f") {
+      const mod = e.ctrlKey || e.metaKey;
+      if (mod) {
+        const key = e.key.toLowerCase();
+        if (key === "f") {
+          e.preventDefault();
+          setSearchOpen((v) => !v);
+          return;
+        }
+        if (e.key === "=" || e.key === "+" || e.code === "NumpadAdd") {
+          e.preventDefault();
+          setEpubFontSize(epubFontSize + 1);
+          return;
+        }
+        if (e.key === "-" || e.key === "_" || e.code === "NumpadSubtract") {
+          e.preventDefault();
+          setEpubFontSize(epubFontSize - 1);
+          return;
+        }
+        if (e.key === "0" || e.code === "Numpad0") {
+          e.preventDefault();
+          setEpubFontSize(18);
+          return;
+        }
+        return;
+      }
+
+      if (e.altKey || isTypingTarget(e.target)) return;
+
+      if (e.key === "ArrowRight") {
         e.preventDefault();
-        setSearchOpen((v) => !v);
+        goToChapter(currentSpineIndex + 1, 0, true);
+      } else if (e.key === "ArrowLeft") {
+        e.preventDefault();
+        goToChapter(currentSpineIndex - 1, 0, true);
       }
     };
+
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, []);
+  }, [currentSpineIndex, epubFontSize, goToChapter, setEpubFontSize]);
 
   useEffect(() => {
     if (!searchOpen || !searchQuery.trim() || !articleRef.current) {
