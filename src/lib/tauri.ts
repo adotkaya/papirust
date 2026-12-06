@@ -420,3 +420,23 @@ export async function getDocumentSectionTimings(
     documentId,
   });
 }
+
+export interface SearchResultItem {
+  entityType: "document" | "highlight" | "note" | string;
+  entityId: string;
+  documentId: string;
+  documentTitle: string;
+  documentKind: string;
+  documentFormat: "pdf" | "epub";
+  pageNumber: number | null;
+  snippet: string;
+  rank: number;
+}
+
+export async function globalSearch(
+  query: string,
+  limit = 20,
+): Promise<SearchResultItem[]> {
+  if (!isTauriRuntime()) return [];
+  return invoke<SearchResultItem[]>("global_search", { query, limit });
+}

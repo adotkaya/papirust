@@ -5,6 +5,7 @@ pub mod db;
 pub mod formats;
 pub mod library;
 pub mod reader;
+pub mod search;
 
 use tauri::http::{Response, StatusCode};
 use tauri::Manager;
@@ -187,6 +188,7 @@ pub fn run() {
             commands::analytics::record_reading_heartbeat,
             commands::analytics::get_analytics_dashboard,
             commands::analytics::get_document_section_timings,
+            commands::search::global_search,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Papirust");

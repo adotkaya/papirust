@@ -5,23 +5,49 @@ import {
   FilePlus2,
   FileText,
   FolderPlus,
+  Highlighter,
   Library,
   Moon,
+  NotebookPen,
   PanelLeft,
   PanelRight,
   RefreshCw,
   Search,
   Sun,
 } from "lucide-react";
+import { globalSearch, type SearchResultItem } from "../../lib/tauri";
+import { useAnnotationStore } from "../../stores/useAnnotationStore";
 import { useLibraryStore } from "../../stores/useLibraryStore";
+import { useReaderStore } from "../../stores/useReaderStore";
 import { useWorkspaceStore } from "../../stores/useWorkspaceStore";
 
 interface PaletteAction {
   id: string;
   label: string;
   hint?: string;
+  snippet?: string;
   icon: React.ReactNode;
   run: () => void;
+}
+
+function HighlightedSnippet({ text }: { text: string }) {
+  const parts = text.split(/(«[^»]+»)/g);
+  return (
+    <span className="line-clamp-1 text-[11px] text-[var(--text-muted)]">
+      {parts.map((part, idx) =>
+        part.startsWith("«") && part.endsWith("»") ? (
+          <mark
+            key={idx}
+            className="rounded-2xs bg-[var(--accent-soft)] px-0.5 font-medium text-[var(--accent)]"
+          >
+            {part.slice(1, -1)}
+          </mark>
+        ) : (
+          <span key={idx}>{part}</span>
+        ),
+      )}
+    </span>
+  );
 }
 
 export function CommandPalette() {
@@ -44,9 +70,28 @@ export function CommandPalette() {
 
   const [query, setQuery] = useState("");
   const [selectedIndex, setSelectedIndex] = useState(0);
+  const [ftsResults, setFtsResults] = useState<SearchResultItem[]>([]);
   const inputRef = useRef<HTMLInputElement>(null);
 
-  const actions = useMemo<PaletteAction[]>(() => {
+  useEffect(() => {
+    const q = query.trim();
+    if (!open || q.length < 2) {
+      setFtsResults([]);
+      return;
+    }
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      void globalSearch(q, 18).then((res) => {
+        if (!cancelled) setFtsResults(res);
+      });
+    }, 180);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [open, query]);
+
+  const baseActions = useMemo<PaletteAction[]>(() => {
     const base: PaletteAction[] = [
       {
         id: "import-files",
@@ -166,15 +211,79 @@ export function CommandPalette() {
     toggleTheme,
   ]);
 
+  const ftsActions = useMemo<PaletteAction[]>(() => {
+    return ftsResults.map((hit, i) => {
+      const typeLabel =
+        hit.entityType === "highlight"
+          ? hit.pageNumber
+            ? `Highlight · p.${hit.pageNumber}`
+            : "Highlight"
+          : hit.entityType === "note"
+            ? "Note"
+            : `${hit.documentKind.toUpperCase()} Text`;
+
+      const icon =
+        hit.entityType === "highlight" ? (
+          <Highlighter className="h-4 w-4 text-[var(--accent)]" />
+        ) : hit.entityType === "note" ? (
+          <NotebookPen className="h-4 w-4 text-[var(--accent)]" />
+        ) : (
+          <FileText className="h-4 w-4" />
+        );
+
+      return {
+        id: `fts-${hit.entityType}-${hit.entityId}-${i}`,
+        label: hit.documentTitle,
+        hint: typeLabel,
+        snippet: hit.snippet,
+        icon,
+        run: () => {
+          openTab({
+            id: `doc-${hit.documentId}`,
+            type: "document",
+            title: hit.documentTitle,
+            closable: true,
+            documentId: hit.documentId,
+            format: hit.documentFormat,
+          });
+          if (hit.entityType === "highlight") {
+            const ws = useWorkspaceStore.getState();
+            if (!ws.rightPaneOpen) ws.toggleRightPane();
+            ws.setRightPaneTab("highlights");
+            useAnnotationStore.getState().setFocusedHighlightId(hit.entityId);
+            if (hit.pageNumber) {
+              window.setTimeout(() => {
+                useReaderStore.getState().requestJump(
+                  hit.documentId,
+                  hit.documentFormat === "epub"
+                    ? { spineIndex: hit.pageNumber! - 1, scrollRatio: 0 }
+                    : { page: hit.pageNumber! },
+                );
+              }, 80);
+            }
+          } else if (hit.entityType === "note") {
+            const ws = useWorkspaceStore.getState();
+            if (!ws.rightPaneOpen) ws.toggleRightPane();
+            ws.setRightPaneTab("notes");
+          }
+        },
+      };
+    });
+  }, [ftsResults, openTab]);
+
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    if (!q) return actions;
-    return actions.filter((a) => a.label.toLowerCase().includes(q));
-  }, [actions, query]);
+    if (!q) return baseActions;
+    const localMatches = baseActions.filter((a) =>
+      a.label.toLowerCase().includes(q),
+    );
+    return [...ftsActions, ...localMatches];
+  }, [baseActions, ftsActions, query]);
 
   useEffect(() => {
     if (open) {
       setQuery("");
+      setFtsResults([]);
       setSelectedIndex(0);
       requestAnimationFrame(() => inputRef.current?.focus());
     }
@@ -213,13 +322,13 @@ export function CommandPalette() {
   return (
     <div
       onClick={() => setOpen(false)}
-      className="fixed inset-0 z-50 flex items-start justify-center bg-black/35 pt-[14vh] backdrop-blur-[1px]"
+      className="fixed inset-0 z-50 flex items-start justify-center bg-black/35 pt-[12vh] backdrop-blur-[1px]"
     >
       <div
         onClick={(e) => e.stopPropagation()}
         onKeyDown={handleKeyDown}
         style={{ boxShadow: "var(--shadow-soft)" }}
-        className="w-full max-w-lg overflow-hidden rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)]"
+        className="w-full max-w-xl overflow-hidden rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)]"
       >
         <div className="flex items-center gap-2.5 border-b border-[var(--border-subtle)] px-3.5 py-2.5">
           <Search className="h-4 w-4 text-[var(--text-muted)]" />
@@ -227,7 +336,7 @@ export function CommandPalette() {
             ref={inputRef}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search commands, books, or papers..."
+            placeholder="Search commands, books, papers, highlights, and notes..."
             className="w-full bg-transparent text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
           />
           <kbd className="rounded bg-[var(--bg-elevated)] px-1.5 py-0.5 text-[10px] font-mono-metrics text-[var(--text-muted)]">
@@ -235,10 +344,10 @@ export function CommandPalette() {
           </kbd>
         </div>
 
-        <div className="max-h-72 overflow-y-auto p-1.5">
+        <div className="max-h-80 overflow-y-auto p-1.5">
           {filtered.length === 0 ? (
             <div className="px-3 py-6 text-center text-xs text-[var(--text-muted)]">
-              No matching commands or documents
+              No matching commands, documents, highlights, or notes
             </div>
           ) : (
             filtered.map((action, idx) => {
@@ -249,18 +358,21 @@ export function CommandPalette() {
                   type="button"
                   onMouseEnter={() => setSelectedIndex(idx)}
                   onClick={() => execute(action)}
-                  className={`flex w-full items-center justify-between rounded-md px-3 py-2 text-left text-xs transition-colors ${
+                  className={`flex w-full items-center justify-between gap-3 rounded-md px-3 py-2 text-left text-xs transition-colors ${
                     selected
                       ? "bg-[var(--accent-soft)] text-[var(--accent)]"
                       : "text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
                   }`}
                 >
-                  <span className="flex min-w-0 items-center gap-2.5">
-                    <span className="shrink-0">{action.icon}</span>
-                    <span className="truncate">{action.label}</span>
-                  </span>
+                  <div className="flex min-w-0 flex-1 items-start gap-2.5">
+                    <span className="mt-0.5 shrink-0">{action.icon}</span>
+                    <div className="min-w-0 flex-1">
+                      <div className="truncate font-medium">{action.label}</div>
+                      {action.snippet && <HighlightedSnippet text={action.snippet} />}
+                    </div>
+                  </div>
                   {action.hint && (
-                    <kbd className="ml-2 shrink-0 rounded bg-[var(--bg-elevated)] px-1.5 py-0.5 text-[10px] font-mono-metrics text-[var(--text-muted)]">
+                    <kbd className="shrink-0 rounded bg-[var(--bg-elevated)] px-1.5 py-0.5 text-[10px] font-mono-metrics text-[var(--text-muted)]">
                       {action.hint}
                     </kbd>
                   )}
