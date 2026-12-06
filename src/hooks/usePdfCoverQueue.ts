@@ -6,14 +6,18 @@ import {
   saveDocumentCover,
 } from "../lib/tauri";
 import { useLibraryStore } from "../stores/useLibraryStore";
+import { useWorkspaceStore } from "../stores/useWorkspaceStore";
 
 export function usePdfCoverQueue() {
   const documents = useLibraryStore((s) => s.documents);
+  const isReadingDocument = useWorkspaceStore(
+    (s) => s.tabs.find((t) => t.id === s.activeTabId)?.type === "document",
+  );
   const attemptedRef = useRef<Set<string>>(new Set());
   const runningRef = useRef(false);
 
   useEffect(() => {
-    if (!isTauriRuntime() || runningRef.current) return;
+    if (!isTauriRuntime() || isReadingDocument || runningRef.current) return;
 
     const pending = documents.filter(
       (d) =>
@@ -37,7 +41,6 @@ export function usePdfCoverQueue() {
           if (cancelled) break;
           const doc = pending[i];
           if (attemptedRef.current.has(doc.id)) continue;
-          attemptedRef.current.add(doc.id);
 
           useLibraryStore
             .getState()
@@ -56,38 +59,46 @@ export function usePdfCoverQueue() {
             }
 
             const firstPage = await pdf.getPage(1);
-            const baseVp = firstPage.getViewport({ scale: 1 });
-            const targetWidth = 320;
-            const scale = targetWidth / Math.max(1, baseVp.width);
-            const vp = firstPage.getViewport({ scale });
+            try {
+              const baseVp = firstPage.getViewport({ scale: 1 });
+              const targetWidth = 320;
+              const scale = targetWidth / Math.max(1, baseVp.width);
+              const vp = firstPage.getViewport({ scale });
 
-            const canvas = document.createElement("canvas");
-            canvas.width = Math.floor(vp.width);
-            canvas.height = Math.floor(vp.height);
-            const ctx = canvas.getContext("2d");
+              const canvas = document.createElement("canvas");
+              canvas.width = Math.floor(vp.width);
+              canvas.height = Math.floor(vp.height);
+              const ctx = canvas.getContext("2d");
 
-            if (ctx) {
-              await firstPage.render({
-                canvas,
-                canvasContext: ctx,
-                viewport: vp,
-              }).promise;
+              if (ctx) {
+                await firstPage.render({
+                  canvas,
+                  canvasContext: ctx,
+                  viewport: vp,
+                }).promise;
 
-              const blob = await new Promise<Blob | null>((resolve) =>
-                canvas.toBlob(resolve, "image/png"),
-              );
-              if (blob && !cancelled) {
-                const buf = new Uint8Array(await blob.arrayBuffer());
-                const savedFilename = await saveDocumentCover(doc.id, buf);
-                if (savedFilename) {
-                  useLibraryStore
-                    .getState()
-                    .patchDocumentLocal(doc.id, { coverPath: savedFilename });
+                const blob = await new Promise<Blob | null>((resolve) =>
+                  canvas.toBlob(resolve, "image/png"),
+                );
+                canvas.width = 0;
+                canvas.height = 0;
+                if (blob && !cancelled) {
+                  const buf = new Uint8Array(await blob.arrayBuffer());
+                  const savedFilename = await saveDocumentCover(doc.id, buf);
+                  if (savedFilename) {
+                    useLibraryStore
+                      .getState()
+                      .patchDocumentLocal(doc.id, { coverPath: savedFilename });
+                  }
+                  attemptedRef.current.add(doc.id);
                 }
               }
+            } finally {
+              firstPage.cleanup();
             }
           } catch {
             // Skip unreadable PDFs cleanly and keep processing queue.
+            attemptedRef.current.add(doc.id);
           } finally {
             if (loadingTask) {
               void loadingTask.destroy();
@@ -107,5 +118,5 @@ export function usePdfCoverQueue() {
     return () => {
       cancelled = true;
     };
-  }, [documents]);
+  }, [documents, isReadingDocument]);
 }

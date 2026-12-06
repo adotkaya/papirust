@@ -1,7 +1,12 @@
 import { useEffect, useRef, useState } from "react";
-import type { PDFDocumentProxy, RenderTask } from "pdfjs-dist";
+import type { PDFDocumentProxy, PDFPageProxy, RenderTask } from "pdfjs-dist";
 import { Pin } from "lucide-react";
 import { pdfDocRegistry } from "../../../lib/pdfWorker";
+import {
+  PDF_PRIORITY_BACKGROUND,
+  PdfQueueCancelledError,
+  pdfRenderQueue,
+} from "../../../lib/pdfRenderQueue";
 import { useReaderStore } from "../../../stores/useReaderStore";
 
 function ThumbnailItem({
@@ -21,58 +26,101 @@ function ThumbnailItem({
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const [visible, setVisible] = useState(false);
+  const renderedRef = useRef(false);
+  const [inView, setInView] = useState(false);
+  const [retryNonce, setRetryNonce] = useState(0);
+
+  useEffect(() => {
+    renderedRef.current = false;
+  }, [pageNumber, pdf]);
 
   useEffect(() => {
     const el = containerRef.current;
     if (!el) return;
     const observer = new IntersectionObserver(
       (entries) => {
-        if (entries.some((e) => e.isIntersecting)) {
-          setVisible(true);
-          observer.disconnect();
-        }
+        const nextInView = entries.some((e) => e.isIntersecting);
+        setInView(nextInView);
       },
-      { rootMargin: "160px" },
+      { rootMargin: "80px" },
     );
     observer.observe(el);
     return () => observer.disconnect();
   }, []);
 
   useEffect(() => {
-    if (!visible) return;
+    if (!inView || renderedRef.current) return;
     let cancelled = false;
+    let retryTimer: number | null = null;
     let task: RenderTask | null = null;
 
-    const renderThumb = async () => {
-      try {
-        const page = await pdf.getPage(pageNumber);
-        if (cancelled) return;
-        const baseViewport = page.getViewport({ scale: 1 });
-        const targetWidth = 148;
-        const scale = targetWidth / baseViewport.width;
-        const viewport = page.getViewport({ scale });
+    const handle = pdfRenderQueue.enqueue({
+      priority: PDF_PRIORITY_BACKGROUND,
+      preemptible: true,
+      run: async (signal) => {
+        if (cancelled || signal.aborted || renderedRef.current) return;
+        let page: PDFPageProxy | null = null;
+        try {
+          page = await pdf.getPage(pageNumber);
+          if (cancelled || signal.aborted) return;
 
-        const canvas = canvasRef.current;
-        if (!canvas) return;
-        const ctx = canvas.getContext("2d");
-        if (!ctx) return;
+          const baseViewport = page.getViewport({ scale: 1 });
+          const targetWidth = 148;
+          const scale = targetWidth / baseViewport.width;
+          const viewport = page.getViewport({ scale });
 
-        canvas.width = Math.floor(viewport.width);
-        canvas.height = Math.floor(viewport.height);
-        task = page.render({ canvas, canvasContext: ctx, viewport });
-        await task.promise;
-      } catch {
-        // Ignore cancelled renders.
+          const canvas = canvasRef.current;
+          if (!canvas) return;
+          const ctx = canvas.getContext("2d");
+          if (!ctx) return;
+
+          canvas.width = Math.floor(viewport.width);
+          canvas.height = Math.floor(viewport.height);
+          task = page.render({ canvas, canvasContext: ctx, viewport });
+          const onAbort = () => task?.cancel();
+          signal.addEventListener("abort", onAbort, { once: true });
+          try {
+            await task.promise;
+          } finally {
+            signal.removeEventListener("abort", onAbort);
+          }
+
+          if (!cancelled && !signal.aborted) {
+            renderedRef.current = true;
+          }
+        } finally {
+          page?.cleanup();
+        }
+      },
+    });
+
+    void handle.promise.catch((err) => {
+      if (cancelled || renderedRef.current) return;
+      if (
+        err instanceof PdfQueueCancelledError ||
+        (err &&
+          typeof err === "object" &&
+          "name" in err &&
+          err.name === "RenderingCancelledException")
+      ) {
+        // Preempted while still in view: re-queue after current page finishes.
+        retryTimer = window.setTimeout(() => {
+          if (!cancelled && !renderedRef.current) {
+            setRetryNonce((n) => n + 1);
+          }
+        }, 120);
       }
-    };
+    });
 
-    void renderThumb();
     return () => {
       cancelled = true;
+      if (retryTimer !== null) {
+        window.clearTimeout(retryTimer);
+      }
+      handle.cancel();
       task?.cancel();
     };
-  }, [pageNumber, pdf, visible]);
+  }, [inView, pageNumber, pdf, retryNonce]);
 
   return (
     <div

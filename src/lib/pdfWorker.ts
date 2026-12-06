@@ -15,6 +15,7 @@ export function openPdfDocument(data: Uint8Array) {
     cMapPacked: true,
     standardFontDataUrl: `${origin}/pdfjs/standard_fonts/`,
     useWasm: true,
+    enableHWA: true,
   });
 }
 

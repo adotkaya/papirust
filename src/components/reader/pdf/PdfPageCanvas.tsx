@@ -1,6 +1,16 @@
 import { useEffect, useRef, useState } from "react";
-import type { PDFDocumentProxy, RenderTask } from "pdfjs-dist";
+import type { PDFDocumentProxy, PDFPageProxy, PageViewport, RenderTask } from "pdfjs-dist";
 import { pdfjsLib } from "../../../lib/pdfWorker";
+import {
+  computeCanvasCrop,
+  getCachedPdfPage,
+  makePdfPageCacheKey,
+  PDF_PRIORITY_CURRENT,
+  PdfQueueCancelledError,
+  pdfRenderQueue,
+  setCachedPdfPage,
+  type CropBox,
+} from "../../../lib/pdfRenderQueue";
 import {
   getHighlightPreset,
   type HighlightItem,
@@ -18,80 +28,20 @@ export interface PdfSelectionPayload {
 }
 
 interface PdfPageCanvasProps {
+  docId: string;
   pdf: PDFDocumentProxy;
   pageNumber: number;
   scale: number;
   marginCrop: boolean;
   surface: ReaderSurface;
   appTheme: "papyrus" | "obsidian";
+  priority?: number;
   highlights?: HighlightItem[];
   focusedHighlightId?: string | null;
   areaSelectMode?: boolean;
   onTextSelection?: (payload: PdfSelectionPayload) => void;
   onCreateAreaHighlight?: (pageNumber: number, rect: NormalizedRect) => void;
   onSelectHighlight?: (highlightId: string) => void;
-}
-
-interface CropBox {
-  leftPct: number;
-  topPct: number;
-  widthPct: number;
-  heightPct: number;
-}
-
-function computeCanvasCrop(canvas: HTMLCanvasElement): CropBox | null {
-  const ctx = canvas.getContext("2d", { willReadFrequently: true });
-  if (!ctx) return null;
-
-  const w = canvas.width;
-  const h = canvas.height;
-  if (w < 40 || h < 40) return null;
-
-  const data = ctx.getImageData(0, 0, w, h).data;
-  const step = Math.max(2, Math.floor(Math.min(w, h) / 280));
-
-  let minX = w;
-  let maxX = 0;
-  let minY = h;
-  let maxY = 0;
-  let found = false;
-
-  for (let y = 0; y < h; y += step) {
-    for (let x = 0; x < w; x += step) {
-      const idx = (y * w + x) * 4;
-      const a = data[idx + 3];
-      if (a < 20) continue;
-      const r = data[idx];
-      const g = data[idx + 1];
-      const b = data[idx + 2];
-      // Treat non-near-white pixels as page ink/content.
-      if (r < 242 || g < 242 || b < 242) {
-        found = true;
-        if (x < minX) minX = x;
-        if (x > maxX) maxX = x;
-        if (y < minY) minY = y;
-        if (y > maxY) maxY = y;
-      }
-    }
-  }
-
-  if (!found || maxX <= minX || maxY <= minY) return null;
-
-  const padX = Math.round(w * 0.025);
-  const padY = Math.round(h * 0.02);
-  const cx = Math.max(0, minX - padX);
-  const cy = Math.max(0, minY - padY);
-  const cw = Math.min(w - cx, maxX - minX + padX * 2);
-  const ch = Math.min(h - cy, maxY - minY + padY * 2);
-
-  if (cw / w > 0.94 && ch / h > 0.94) return null;
-
-  return {
-    leftPct: (cx / w) * 100,
-    topPct: (cy / h) * 100,
-    widthPct: (cw / w) * 100,
-    heightPct: (ch / h) * 100,
-  };
 }
 
 export function getSurfaceFilter(
@@ -112,12 +62,14 @@ export function getSurfaceFilter(
 }
 
 export function PdfPageCanvas({
+  docId,
   pdf,
   pageNumber,
   scale,
   marginCrop,
   surface,
   appTheme,
+  priority = PDF_PRIORITY_CURRENT,
   highlights = [],
   focusedHighlightId = null,
   areaSelectMode = false,
@@ -143,68 +95,134 @@ export function PdfPageCanvas({
   useEffect(() => {
     let cancelled = false;
     let renderTask: RenderTask | null = null;
+    let queueHandle: { cancel: () => void } | null = null;
     let textLayerInstance: InstanceType<typeof pdfjsLib.TextLayer> | null = null;
 
+    const blitCanvas = (
+      source: HTMLCanvasElement,
+      cssWidth: number,
+      cssHeight: number,
+    ) => {
+      const canvas = canvasRef.current;
+      if (!canvas) return;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return;
+
+      canvas.width = source.width;
+      canvas.height = source.height;
+      canvas.style.width = `${cssWidth}px`;
+      canvas.style.height = `${cssHeight}px`;
+      ctx.drawImage(source, 0, 0);
+    };
+
+    const renderTextLayer = async (page: PDFPageProxy, viewport: PageViewport) => {
+      const textEl = textLayerRef.current;
+      if (!textEl || cancelled) return;
+      textEl.innerHTML = "";
+      textEl.style.setProperty("--scale-factor", String(viewport.scale));
+      const textContent = await page.getTextContent();
+      if (cancelled) return;
+      textLayerInstance = new pdfjsLib.TextLayer({
+        textContentSource: textContent,
+        container: textEl,
+        viewport,
+      });
+      await textLayerInstance.render();
+    };
+
     const renderPage = async () => {
+      let pageToCleanup: PDFPageProxy | null = null;
       try {
-        const page = await pdf.getPage(pageNumber);
-        if (cancelled) return;
-
-        const viewport = page.getViewport({ scale });
         const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
-        setSize({
-          width: Math.floor(viewport.width),
-          height: Math.floor(viewport.height),
-        });
+        const cacheKey = makePdfPageCacheKey(docId, pageNumber, scale, dpr, marginCrop);
+        const cached = getCachedPdfPage(cacheKey);
 
-        const offscreen = document.createElement("canvas");
-        offscreen.width = Math.floor(viewport.width * dpr);
-        offscreen.height = Math.floor(viewport.height * dpr);
-        const offCtx = offscreen.getContext("2d");
-        if (!offCtx) return;
+        if (cached) {
+          setSize({ width: cached.cssWidth, height: cached.cssHeight });
+          blitCanvas(cached.canvas, cached.cssWidth, cached.cssHeight);
+          setCropBox(marginCrop ? cached.cropBox : null);
 
-        const transform = dpr !== 1 ? [dpr, 0, 0, dpr, 0, 0] : undefined;
-        renderTask = page.render({
-          canvas: offscreen,
-          canvasContext: offCtx,
-          viewport,
-          transform,
-        });
-
-        await renderTask.promise;
-        if (cancelled) return;
-
-        const canvas = canvasRef.current;
-        if (!canvas) return;
-        const ctx = canvas.getContext("2d");
-        if (!ctx) return;
-
-        canvas.width = offscreen.width;
-        canvas.height = offscreen.height;
-        canvas.style.width = `${Math.floor(viewport.width)}px`;
-        canvas.style.height = `${Math.floor(viewport.height)}px`;
-        ctx.drawImage(offscreen, 0, 0);
-
-        if (marginCrop) {
-          setCropBox(computeCanvasCrop(offscreen));
-        } else {
-          setCropBox(null);
-        }
-
-        const textEl = textLayerRef.current;
-        if (textEl) {
-          textEl.innerHTML = "";
-          textEl.style.setProperty("--scale-factor", String(viewport.scale));
-          const textContent = await page.getTextContent();
+          const page = await pdf.getPage(pageNumber);
+          pageToCleanup = page;
           if (cancelled) return;
-          textLayerInstance = new pdfjsLib.TextLayer({
-            textContentSource: textContent,
-            container: textEl,
-            viewport,
-          });
-          await textLayerInstance.render();
+          const viewport = page.getViewport({ scale });
+          await renderTextLayer(page, viewport);
+          return;
         }
+
+        const handle = pdfRenderQueue.enqueue<{
+          page: PDFPageProxy;
+          viewport: PageViewport;
+        } | null>({
+          priority,
+          run: async (signal) => {
+            if (signal.aborted || cancelled) return null;
+            const page = await pdf.getPage(pageNumber);
+            if (signal.aborted || cancelled) {
+              page.cleanup();
+              return null;
+            }
+
+            const viewport = page.getViewport({ scale });
+            const cssWidth = Math.floor(viewport.width);
+            const cssHeight = Math.floor(viewport.height);
+            setSize({ width: cssWidth, height: cssHeight });
+
+            const offscreen = document.createElement("canvas");
+            offscreen.width = Math.floor(viewport.width * dpr);
+            offscreen.height = Math.floor(viewport.height * dpr);
+            const offCtx = offscreen.getContext("2d");
+            if (!offCtx) {
+              page.cleanup();
+              return null;
+            }
+
+            const transform = dpr !== 1 ? [dpr, 0, 0, dpr, 0, 0] : undefined;
+            renderTask = page.render({
+              canvas: offscreen,
+              canvasContext: offCtx,
+              viewport,
+              transform,
+            });
+            const onAbort = () => renderTask?.cancel();
+            signal.addEventListener("abort", onAbort, { once: true });
+
+            try {
+              await renderTask.promise;
+            } finally {
+              signal.removeEventListener("abort", onAbort);
+            }
+
+            if (signal.aborted || cancelled) {
+              offscreen.width = 0;
+              offscreen.height = 0;
+              page.cleanup();
+              return null;
+            }
+
+            const nextCrop = marginCrop ? computeCanvasCrop(offscreen) : null;
+            setCachedPdfPage(cacheKey, {
+              canvas: offscreen,
+              cssWidth,
+              cssHeight,
+              cropBox: nextCrop,
+            });
+            blitCanvas(offscreen, cssWidth, cssHeight);
+            setCropBox(nextCrop);
+
+            return { page, viewport };
+          },
+        });
+        queueHandle = handle;
+
+        const result = await handle.promise;
+        if (!result || cancelled) return;
+        pageToCleanup = result.page;
+        await renderTextLayer(result.page, result.viewport);
       } catch (err) {
+        if (err instanceof PdfQueueCancelledError) {
+          return;
+        }
         if (
           err &&
           typeof err === "object" &&
@@ -213,6 +231,8 @@ export function PdfPageCanvas({
         ) {
           return;
         }
+      } finally {
+        pageToCleanup?.cleanup();
       }
     };
 
@@ -220,10 +240,11 @@ export function PdfPageCanvas({
 
     return () => {
       cancelled = true;
+      queueHandle?.cancel();
       renderTask?.cancel();
       textLayerInstance?.cancel();
     };
-  }, [marginCrop, pageNumber, pdf, scale]);
+  }, [docId, marginCrop, pageNumber, pdf, priority, scale]);
 
   const filter = getSurfaceFilter(surface, appTheme);
 

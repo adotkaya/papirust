@@ -21,6 +21,18 @@ import {
 } from "lucide-react";
 import { openPdfDocument, pdfDocRegistry, pdfjsLib } from "../../../lib/pdfWorker";
 import {
+  clearDocPdfPageCache,
+  computeCanvasCrop,
+  getCachedPdfPage,
+  makePdfPageCacheKey,
+  PDF_PRIORITY_BACKGROUND,
+  PDF_PRIORITY_CURRENT,
+  PDF_PRIORITY_NEXT,
+  PDF_PRIORITY_PREV,
+  pdfRenderQueue,
+  setCachedPdfPage,
+} from "../../../lib/pdfRenderQueue";
+import {
   readDocumentBytes,
   saveDocumentCover,
   saveReadingProgress,
@@ -196,6 +208,7 @@ export function PdfReader({ doc }: PdfReaderProps) {
   useEffect(() => {
     let cancelled = false;
     let loadingTask: ReturnType<typeof pdfjsLib.getDocument> | null = null;
+    let coverQueueHandle: { cancel: () => void } | null = null;
 
     const loadPdf = async () => {
       setLoading(true);
@@ -249,29 +262,62 @@ export function PdfReader({ doc }: PdfReaderProps) {
         await loadBookmarks(doc.id);
         await useAnnotationStore.getState().loadDocumentAnnotations(doc.id);
 
-        // Generate a real cover thumbnail for PDFs that don't have one yet.
+        // Schedule cover thumbnail generation in the background so opening stays instant.
         if (!snapshot?.coverPath) {
-          const thumbScale = 360 / vp.width;
-          const thumbVp = firstPage.getViewport({ scale: thumbScale });
-          const offscreen = document.createElement("canvas");
-          offscreen.width = Math.floor(thumbVp.width);
-          offscreen.height = Math.floor(thumbVp.height);
-          const ctx = offscreen.getContext("2d");
-          if (ctx) {
-            await firstPage.render({
-              canvas: offscreen,
-              canvasContext: ctx,
-              viewport: thumbVp,
-            }).promise;
-            const blob = await new Promise<Blob | null>((resolve) =>
-              offscreen.toBlob(resolve, "image/png"),
-            );
-            if (blob && !cancelled) {
-              const buf = new Uint8Array(await blob.arrayBuffer());
-              await saveDocumentCover(doc.id, buf);
-              void useLibraryStore.getState().refreshDocuments();
-            }
-          }
+          const handle = pdfRenderQueue.enqueue({
+            priority: PDF_PRIORITY_BACKGROUND,
+            preemptible: true,
+            run: async (signal) => {
+              if (cancelled || signal.aborted) return;
+              const coverPage = await loadedDoc.getPage(1);
+              try {
+                if (cancelled || signal.aborted) return;
+                const baseVp = coverPage.getViewport({ scale: 1 });
+                const thumbScale = 360 / baseVp.width;
+                const thumbVp = coverPage.getViewport({ scale: thumbScale });
+                const offscreen = document.createElement("canvas");
+                offscreen.width = Math.floor(thumbVp.width);
+                offscreen.height = Math.floor(thumbVp.height);
+                const ctx = offscreen.getContext("2d");
+                if (!ctx) return;
+
+                const task = coverPage.render({
+                  canvas: offscreen,
+                  canvasContext: ctx,
+                  viewport: thumbVp,
+                });
+                const onAbort = () => task.cancel();
+                signal.addEventListener("abort", onAbort, { once: true });
+                try {
+                  await task.promise;
+                } finally {
+                  signal.removeEventListener("abort", onAbort);
+                }
+
+                if (cancelled || signal.aborted) return;
+                const blob = await new Promise<Blob | null>((resolve) =>
+                  offscreen.toBlob(resolve, "image/png"),
+                );
+                offscreen.width = 0;
+                offscreen.height = 0;
+                if (blob && !cancelled) {
+                  const buf = new Uint8Array(await blob.arrayBuffer());
+                  const savedFilename = await saveDocumentCover(doc.id, buf);
+                  if (savedFilename) {
+                    useLibraryStore
+                      .getState()
+                      .patchDocumentLocal(doc.id, { coverPath: savedFilename });
+                  }
+                }
+              } finally {
+                coverPage.cleanup();
+              }
+            },
+          });
+          coverQueueHandle = handle;
+          void handle.promise.catch(() => {
+            // Ignore cancelled or failed background cover generation.
+          });
         }
       } catch (err) {
         if (!cancelled) {
@@ -286,6 +332,8 @@ export function PdfReader({ doc }: PdfReaderProps) {
 
     return () => {
       cancelled = true;
+      coverQueueHandle?.cancel();
+      clearDocPdfPageCache(doc.id);
       pdfDocRegistry.delete(doc.id);
       if (loadingTask) {
         void loadingTask.destroy();
@@ -310,6 +358,103 @@ export function PdfReader({ doc }: PdfReaderProps) {
     }
     return Math.round(raw * 100) / 100;
   }, [basePageSize, containerSize, pdfScale, pdfViewMode, pdfZoomMode]);
+
+  // Pre-render the next page(s) in the background for instant page-turn in single/two-page modes.
+  useEffect(() => {
+    if (!pdf || loading || pdfViewMode === "continuous" || totalPages <= 1) return;
+
+    const targets: number[] = [];
+    if (pdfViewMode === "single") {
+      if (currentPage + 1 <= totalPages) targets.push(currentPage + 1);
+    } else if (pdfViewMode === "two-page") {
+      const left = currentPage % 2 === 1 ? currentPage : currentPage - 1;
+      const right = left + 1;
+      if (right + 1 <= totalPages) targets.push(right + 1);
+      if (right + 2 <= totalPages) targets.push(right + 2);
+    }
+    if (targets.length === 0) return;
+
+    let cancelled = false;
+    const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+    const handles: Array<{ cancel: () => void }> = [];
+
+    for (const targetPage of targets) {
+      const cacheKey = makePdfPageCacheKey(
+        doc.id,
+        targetPage,
+        effectiveScale,
+        dpr,
+        pdfMarginCrop,
+      );
+      if (getCachedPdfPage(cacheKey)) continue;
+
+      const handle = pdfRenderQueue.enqueue({
+        priority: PDF_PRIORITY_NEXT,
+        run: async (signal) => {
+          if (cancelled || signal.aborted) return;
+          const page = await pdf.getPage(targetPage);
+          try {
+            if (cancelled || signal.aborted) return;
+            const viewport = page.getViewport({ scale: effectiveScale });
+            const offscreen = document.createElement("canvas");
+            offscreen.width = Math.floor(viewport.width * dpr);
+            offscreen.height = Math.floor(viewport.height * dpr);
+            const offCtx = offscreen.getContext("2d");
+            if (!offCtx) return;
+
+            const transform = dpr !== 1 ? [dpr, 0, 0, dpr, 0, 0] : undefined;
+            const task = page.render({
+              canvas: offscreen,
+              canvasContext: offCtx,
+              viewport,
+              transform,
+            });
+            const onAbort = () => task.cancel();
+            signal.addEventListener("abort", onAbort, { once: true });
+            try {
+              await task.promise;
+            } finally {
+              signal.removeEventListener("abort", onAbort);
+            }
+
+            if (cancelled || signal.aborted) {
+              offscreen.width = 0;
+              offscreen.height = 0;
+              return;
+            }
+
+            const cropBox = pdfMarginCrop ? computeCanvasCrop(offscreen) : null;
+            setCachedPdfPage(cacheKey, {
+              canvas: offscreen,
+              cssWidth: Math.floor(viewport.width),
+              cssHeight: Math.floor(viewport.height),
+              cropBox,
+            });
+          } finally {
+            page.cleanup();
+          }
+        },
+      });
+      handles.push(handle);
+      void handle.promise.catch(() => {
+        // Ignore cancelled/failed background prefetch.
+      });
+    }
+
+    return () => {
+      cancelled = true;
+      for (const h of handles) h.cancel();
+    };
+  }, [
+    currentPage,
+    doc.id,
+    effectiveScale,
+    loading,
+    pdf,
+    pdfMarginCrop,
+    pdfViewMode,
+    totalPages,
+  ]);
 
   const persistProgress = useCallback(
     (page: number, numPages: number) => {
@@ -910,12 +1055,14 @@ export function PdfReader({ doc }: PdfReaderProps) {
             {visiblePages.map((p) => (
               <PdfPageCanvas
                 key={p}
+                docId={doc.id}
                 pdf={pdf}
                 pageNumber={p}
                 scale={effectiveScale}
                 marginCrop={pdfMarginCrop}
                 surface={readerSurface}
                 appTheme={appTheme}
+                priority={PDF_PRIORITY_CURRENT}
                 highlights={highlights}
                 focusedHighlightId={focusedHighlightId}
                 areaSelectMode={areaSelectMode}
@@ -928,12 +1075,14 @@ export function PdfReader({ doc }: PdfReaderProps) {
         ) : pdf && pdfViewMode === "single" ? (
           <div className="flex justify-center py-2">
             <PdfPageCanvas
+              docId={doc.id}
               pdf={pdf}
               pageNumber={currentPage}
               scale={effectiveScale}
               marginCrop={pdfMarginCrop}
               surface={readerSurface}
               appTheme={appTheme}
+              priority={PDF_PRIORITY_CURRENT}
               highlights={highlights}
               focusedHighlightId={focusedHighlightId}
               areaSelectMode={areaSelectMode}
@@ -945,7 +1094,13 @@ export function PdfReader({ doc }: PdfReaderProps) {
         ) : pdf ? (
           <div className="flex flex-col items-center gap-5">
             {visiblePages.map((p) => {
-              const nearViewport = Math.abs(p - currentPage) <= 2;
+              const nearViewport = Math.abs(p - currentPage) <= 1;
+              const priority =
+                p === currentPage
+                  ? PDF_PRIORITY_CURRENT
+                  : p > currentPage
+                    ? PDF_PRIORITY_NEXT
+                    : PDF_PRIORITY_PREV;
               return (
                 <div
                   key={p}
@@ -965,12 +1120,14 @@ export function PdfReader({ doc }: PdfReaderProps) {
                 >
                   {nearViewport ? (
                     <PdfPageCanvas
+                      docId={doc.id}
                       pdf={pdf}
                       pageNumber={p}
                       scale={effectiveScale}
                       marginCrop={pdfMarginCrop}
                       surface={readerSurface}
                       appTheme={appTheme}
+                      priority={priority}
                       highlights={highlights}
                       focusedHighlightId={focusedHighlightId}
                       areaSelectMode={areaSelectMode}
@@ -991,6 +1148,7 @@ export function PdfReader({ doc }: PdfReaderProps) {
       {/* Pinned Reference / Split Peek */}
       {pdf && pinnedPage !== null && (
         <PdfSplitPeek
+          docId={doc.id}
           pdf={pdf}
           pinnedPage={pinnedPage}
           totalPages={totalPages}

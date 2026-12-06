@@ -5,6 +5,7 @@ import type { ReaderSurface } from "../../../types/reader";
 import { PdfPageCanvas } from "./PdfPageCanvas";
 
 interface PdfSplitPeekProps {
+  docId: string;
   pdf: PDFDocumentProxy;
   pinnedPage: number;
   totalPages: number;
@@ -16,6 +17,7 @@ interface PdfSplitPeekProps {
 }
 
 export function PdfSplitPeek({
+  docId,
   pdf,
   pinnedPage,
   totalPages,
@@ -100,6 +102,7 @@ export function PdfSplitPeek({
 
       <div className="flex flex-1 justify-center overflow-auto bg-[var(--bg-canvas)]/60 p-4">
         <PdfPageCanvas
+          docId={docId}
           pdf={pdf}
           pageNumber={pinnedPage}
           scale={peekScale}
