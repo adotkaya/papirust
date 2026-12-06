@@ -1,6 +1,11 @@
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import type {
+  BookmarkItem,
+  EpubChapter,
+  EpubManifest,
+} from "../types/reader";
+import type {
   CollectionItem,
   DocumentItem,
   DocumentKind,
@@ -232,4 +237,84 @@ export async function lookupAndApplyPaperMetadata(
     doi: doi ?? null,
     arxivId: arxivId ?? null,
   });
+}
+
+export async function readDocumentBytes(documentId: string): Promise<Uint8Array> {
+  if (!isTauriRuntime()) {
+    throw new Error("Document reading requires the desktop Tauri runtime.");
+  }
+  const buffer = await invoke<ArrayBuffer>("read_document_bytes", { documentId });
+  return new Uint8Array(buffer);
+}
+
+export function getEpubAssetBaseUrl(): string {
+  if (!isTauriRuntime()) return "";
+  return convertFileSrc("", "papirust-epub").replace(/\/$/, "");
+}
+
+export async function getEpubManifest(documentId: string): Promise<EpubManifest> {
+  if (!isTauriRuntime()) return { spine: [], toc: [] };
+  return invoke<EpubManifest>("get_epub_manifest", { documentId });
+}
+
+export async function getEpubChapter(
+  documentId: string,
+  spineIndex: number,
+): Promise<EpubChapter> {
+  return invoke<EpubChapter>("get_epub_chapter", {
+    documentId,
+    spineIndex,
+    assetBaseUrl: getEpubAssetBaseUrl(),
+  });
+}
+
+export async function saveReadingProgress(
+  documentId: string,
+  progressPct: number,
+  lastLocation: string,
+  pageCount?: number,
+): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke("save_reading_progress", {
+    documentId,
+    progressPct,
+    lastLocation,
+    pageCount: pageCount ?? null,
+  });
+}
+
+export async function saveDocumentCover(
+  documentId: string,
+  pngBytes: Uint8Array,
+): Promise<string | null> {
+  if (!isTauriRuntime()) return null;
+  return invoke<string>("save_document_cover", {
+    documentId,
+    pngBytes: Array.from(pngBytes),
+  });
+}
+
+export async function listBookmarks(documentId: string): Promise<BookmarkItem[]> {
+  if (!isTauriRuntime()) return [];
+  return invoke<BookmarkItem[]>("list_bookmarks", { documentId });
+}
+
+export async function createBookmark(
+  documentId: string,
+  pageNumber: number | null,
+  locationJson: string,
+  label: string,
+): Promise<BookmarkItem | null> {
+  if (!isTauriRuntime()) return null;
+  return invoke<BookmarkItem>("create_bookmark", {
+    documentId,
+    pageNumber,
+    locationJson,
+    label,
+  });
+}
+
+export async function deleteBookmark(id: string): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke("delete_bookmark", { id });
 }

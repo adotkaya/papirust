@@ -23,6 +23,7 @@ import {
   useWorkspaceStore,
 } from "../../stores/useWorkspaceStore";
 import type { DocumentKind } from "../../types/library";
+import { ReaderSidebarContent } from "./ReaderSidebarContent";
 
 const TAG_PALETTE = ["#B5653A", "#5E9468", "#4A86B8", "#C25C6C", "#8E66A8"];
 
@@ -152,9 +153,11 @@ export function SidebarLeft() {
               </button>
             ))}
           </div>
-          <div className="flex flex-1 items-center justify-center p-5 text-center text-xs text-[var(--text-muted)]">
-            Document {leftReaderTab} will appear here once readers are wired in Stage 3.
-          </div>
+          <ReaderSidebarContent
+            docId={activeTab.documentId ?? ""}
+            format={activeTab.format ?? "pdf"}
+            activeTab={leftReaderTab}
+          />
         </div>
       ) : (
         <div className="flex flex-1 flex-col gap-5 overflow-y-auto p-3">
