@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::db::Database;
 use crate::library::metadata_lookup::lookup_paper_metadata;
@@ -19,19 +19,36 @@ pub fn list_documents(
 }
 
 #[tauri::command]
-pub fn import_paths(
-    db: State<'_, Database>,
-    paths_state: State<'_, LibraryPaths>,
+pub async fn import_paths(
+    app: AppHandle,
     paths: Vec<String>,
     default_kind: Option<String>,
 ) -> Result<ImportReport, String> {
     let buf_paths: Vec<PathBuf> = paths.into_iter().map(PathBuf::from).collect();
-    Ok(library::import_paths(
-        &db,
-        &paths_state.covers_dir,
-        &buf_paths,
-        default_kind.as_deref(),
-    ))
+    tauri::async_runtime::spawn_blocking(move || {
+        let db = app.state::<Database>();
+        let paths_state = app.state::<LibraryPaths>();
+        let mut last_notified_changes = 0usize;
+
+        let report = library::import_paths_with_progress(
+            &db,
+            &paths_state.covers_dir,
+            &buf_paths,
+            default_kind.as_deref(),
+            |progress| {
+                let _ = app.emit("library:import-progress", progress);
+                let changes = progress.imported + progress.moved_relinked;
+                if changes >= last_notified_changes + 3 || (progress.done && changes > last_notified_changes) {
+                    last_notified_changes = changes;
+                    let _ = app.emit("library:updated", ());
+                }
+            },
+        );
+        let _ = app.emit("library:updated", ());
+        report
+    })
+    .await
+    .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -118,22 +135,40 @@ pub fn list_watched_folders(db: State<'_, Database>) -> Result<Vec<WatchedFolder
 }
 
 #[tauri::command]
-pub fn add_watched_folder(
+pub async fn add_watched_folder(
     app: AppHandle,
     db: State<'_, Database>,
-    paths_state: State<'_, LibraryPaths>,
     watcher: State<'_, FolderWatcher>,
     path: String,
     default_kind: String,
 ) -> Result<WatchedFolder, String> {
     let folder = library::add_watched_folder(&db, &path, &default_kind).map_err(|e| e.to_string())?;
-    let _ = library::import_paths(
-        &db,
-        &paths_state.covers_dir,
-        &[PathBuf::from(&folder.path)],
-        Some(&folder.default_kind),
-    );
-    watcher.reload(app);
+    watcher.reload(app.clone());
+
+    let folder_path = PathBuf::from(&folder.path);
+    let kind = folder.default_kind.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let db = app.state::<Database>();
+        let paths_state = app.state::<LibraryPaths>();
+        let mut last_notified_changes = 0usize;
+
+        library::import_paths_with_progress(
+            &db,
+            &paths_state.covers_dir,
+            &[folder_path],
+            Some(&kind),
+            |progress| {
+                let _ = app.emit("library:import-progress", progress);
+                let changes = progress.imported + progress.moved_relinked;
+                if changes >= last_notified_changes + 3 || (progress.done && changes > last_notified_changes) {
+                    last_notified_changes = changes;
+                    let _ = app.emit("library:updated", ());
+                }
+            },
+        );
+        let _ = app.emit("library:updated", ());
+    });
+
     Ok(folder)
 }
 
@@ -163,11 +198,37 @@ pub fn toggle_watched_folder(
 }
 
 #[tauri::command]
-pub fn scan_watched_folders(
-    db: State<'_, Database>,
-    paths_state: State<'_, LibraryPaths>,
-) -> Result<ImportReport, String> {
-    library::scan_watched_folders(&db, &paths_state.covers_dir).map_err(|e| e.to_string())
+pub async fn scan_watched_folders(app: AppHandle) -> Result<ImportReport, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let db = app.state::<Database>();
+        let paths_state = app.state::<LibraryPaths>();
+        let folders = library::list_watched_folders(&db).map_err(|e| e.to_string())?;
+        let mut combined = ImportReport::default();
+
+        for folder in folders.into_iter().filter(|f| f.enabled) {
+            let p = PathBuf::from(&folder.path);
+            if !p.exists() {
+                continue;
+            }
+            let report = library::import_paths_with_progress(
+                &db,
+                &paths_state.covers_dir,
+                &[p],
+                Some(&folder.default_kind),
+                |progress| {
+                    let _ = app.emit("library:import-progress", progress);
+                },
+            );
+            combined.imported += report.imported;
+            combined.moved_relinked += report.moved_relinked;
+            combined.skipped += report.skipped;
+            combined.failed.extend(report.failed);
+        }
+        let _ = app.emit("library:updated", ());
+        Ok::<ImportReport, String>(combined)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]

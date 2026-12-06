@@ -65,6 +65,17 @@ export interface ImportReport {
   failed: string[];
 }
 
+export interface ImportProgress {
+  current: number;
+  total: number;
+  filename: string;
+  imported: number;
+  movedRelinked: number;
+  skipped: number;
+  failed: number;
+  done: boolean;
+}
+
 export interface LibraryQuery {
   kind?: string;
   status?: string;

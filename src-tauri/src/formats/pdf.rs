@@ -73,8 +73,14 @@ pub fn extract_pdf_metadata(path: &Path) -> Result<ExtractedMetadata, FormatErro
         .and_then(extract_year_from_str)
         .or_else(|| extract_year_from_str(filename_str));
 
-    let sample_pages: Vec<u32> = pages.keys().copied().take(15).collect();
-    const MAX_BODY_CHARS: usize = 150_000;
+    let file_size_bytes = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
+    const MAX_EXTRACT_FILE_BYTES: u64 = 50 * 1024 * 1024;
+    let sample_pages: Vec<u32> = if file_size_bytes > MAX_EXTRACT_FILE_BYTES {
+        Vec::new()
+    } else {
+        pages.keys().copied().take(5).collect()
+    };
+    const MAX_BODY_CHARS: usize = 80_000;
     let raw_text = if sample_pages.is_empty() {
         String::new()
     } else {

@@ -9,6 +9,7 @@ import { RightPane } from "./components/layout/RightPane";
 import { SidebarLeft } from "./components/layout/SidebarLeft";
 import { TabBar } from "./components/layout/TabBar";
 import { DocumentInspectorModal } from "./components/library/DocumentInspectorModal";
+import { ImportProgressBanner } from "./components/library/ImportProgressBanner";
 import { LibraryView } from "./components/library/LibraryView";
 import { DocumentReader } from "./components/reader/DocumentReader";
 import { useKeyboardShortcuts } from "./hooks/useKeyboardShortcuts";
@@ -104,6 +105,7 @@ export default function App() {
 
       <CommandPalette />
       <DocumentInspectorModal />
+      <ImportProgressBanner />
 
       {isDraggingFiles && (
         <div className="pointer-events-none fixed inset-0 z-50 flex items-center justify-center bg-[var(--bg-canvas)]/85 backdrop-blur-xs">

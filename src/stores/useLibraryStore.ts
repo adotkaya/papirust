@@ -26,6 +26,7 @@ import type {
   DocumentItem,
   DocumentKind,
   DocumentPatch,
+  ImportProgress,
   ImportReport,
   LibrarySortBy,
   TagItem,
@@ -53,11 +54,15 @@ interface LibraryState {
   loading: boolean;
   importing: boolean;
   scanning: boolean;
+  importProgress: ImportProgress | null;
+  coverQueueRemaining: number;
   toast: string | null;
   editingDocumentId: string | null;
 
   loadAll: () => Promise<void>;
   refreshDocuments: () => Promise<void>;
+  setImportProgress: (progress: ImportProgress | null) => void;
+  setCoverQueueRemaining: (count: number) => void;
   setActiveTagId: (tagId: string | null) => void;
   setActiveCollectionId: (collectionId: string | null) => void;
   setSortBy: (sortBy: LibrarySortBy) => void;
@@ -101,6 +106,8 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
   loading: false,
   importing: false,
   scanning: false,
+  importProgress: null,
+  coverQueueRemaining: 0,
   toast: null,
   editingDocumentId: null,
 
@@ -132,6 +139,9 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
     set({ documents, tags, collections });
     void useWorkspaceStore.getState().hydrateSettings();
   },
+
+  setImportProgress: (importProgress) => set({ importProgress }),
+  setCoverQueueRemaining: (coverQueueRemaining) => set({ coverQueueRemaining }),
 
   setActiveTagId: (activeTagId) => set({ activeTagId }),
   setActiveCollectionId: (activeCollectionId) => set({ activeCollectionId }),

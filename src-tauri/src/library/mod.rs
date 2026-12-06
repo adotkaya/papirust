@@ -85,6 +85,19 @@ pub struct ImportReport {
     pub failed: Vec<String>,
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportProgressEvent {
+    pub current: usize,
+    pub total: usize,
+    pub filename: String,
+    pub imported: usize,
+    pub moved_relinked: usize,
+    pub skipped: usize,
+    pub failed: usize,
+    pub done: bool,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LibraryQuery {
@@ -281,41 +294,84 @@ pub fn import_single_file(
     Ok(ImportOutcome::Imported)
 }
 
+pub fn collect_importable_files(paths: &[PathBuf]) -> Vec<PathBuf> {
+    let mut files = Vec::new();
+    for path in paths {
+        if path.is_dir() {
+            for entry in WalkDir::new(path).into_iter().filter_map(|e| e.ok()) {
+                let p = entry.path();
+                if p.is_file() && DocumentFormat::from_path(p).is_some() {
+                    files.push(p.to_path_buf());
+                }
+            }
+        } else if path.is_file() && DocumentFormat::from_path(path).is_some() {
+            files.push(path.to_path_buf());
+        }
+    }
+    files
+}
+
+pub fn import_paths_with_progress<F>(
+    db: &Database,
+    covers_dir: &Path,
+    paths: &[PathBuf],
+    default_kind: Option<&str>,
+    mut on_progress: F,
+) -> ImportReport
+where
+    F: FnMut(&ImportProgressEvent),
+{
+    let mut report = ImportReport::default();
+    let files = collect_importable_files(paths);
+    let total = files.len();
+
+    on_progress(&ImportProgressEvent {
+        current: 0,
+        total,
+        filename: String::new(),
+        imported: 0,
+        moved_relinked: 0,
+        skipped: 0,
+        failed: 0,
+        done: total == 0,
+    });
+
+    for (idx, file_path) in files.iter().enumerate() {
+        let filename = file_path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("file")
+            .to_string();
+
+        match import_single_file(db, covers_dir, file_path, default_kind) {
+            Ok(ImportOutcome::Imported) => report.imported += 1,
+            Ok(ImportOutcome::MovedRelinked) => report.moved_relinked += 1,
+            Ok(ImportOutcome::Skipped) => report.skipped += 1,
+            Err(err) => report.failed.push(format!("{}: {}", file_path.display(), err)),
+        }
+
+        on_progress(&ImportProgressEvent {
+            current: idx + 1,
+            total,
+            filename,
+            imported: report.imported,
+            moved_relinked: report.moved_relinked,
+            skipped: report.skipped,
+            failed: report.failed.len(),
+            done: idx + 1 == total,
+        });
+    }
+
+    report
+}
+
 pub fn import_paths(
     db: &Database,
     covers_dir: &Path,
     paths: &[PathBuf],
     default_kind: Option<&str>,
 ) -> ImportReport {
-    let mut report = ImportReport::default();
-
-    for path in paths {
-        if path.is_dir() {
-            for entry in WalkDir::new(path).into_iter().filter_map(|e| e.ok()) {
-                let p = entry.path();
-                if p.is_file() && DocumentFormat::from_path(p).is_some() {
-                    match import_single_file(db, covers_dir, p, default_kind) {
-                        Ok(ImportOutcome::Imported) => report.imported += 1,
-                        Ok(ImportOutcome::MovedRelinked) => report.moved_relinked += 1,
-                        Ok(ImportOutcome::Skipped) => report.skipped += 1,
-                        Err(err) => report.failed.push(format!("{}: {}", p.display(), err)),
-                    }
-                }
-            }
-        } else if path.is_file() {
-            if DocumentFormat::from_path(path).is_none() {
-                continue;
-            }
-            match import_single_file(db, covers_dir, path, default_kind) {
-                Ok(ImportOutcome::Imported) => report.imported += 1,
-                Ok(ImportOutcome::MovedRelinked) => report.moved_relinked += 1,
-                Ok(ImportOutcome::Skipped) => report.skipped += 1,
-                Err(err) => report.failed.push(format!("{}: {}", path.display(), err)),
-            }
-        }
-    }
-
-    report
+    import_paths_with_progress(db, covers_dir, paths, default_kind, |_| {})
 }
 
 pub fn list_documents(db: &Database, query: &LibraryQuery) -> Result<Vec<DocumentItem>, DbError> {
