@@ -19,10 +19,11 @@ Papirust brings your books and papers together in an Obsidian-inspired workspace
   - Custom **Tags**, **Collections**, reading status filters, and metadata inspector.
 
 ### In Progress / Planned
-- [ ] **PDF & EPUB Readers**: Multi-tab PDF reader (continuous/single/two-page spread, margin-crop, TOC/thumbnails, Back/Forward jump history, Pinned Reference / Split Peek) and reflowable EPUB reader with custom typography & session restore.
-- [ ] **Highlights & Right-Pane Notes**: Multi-color semantic highlights, PDF area/box highlights for figures/equations, two-way jump between highlights and notes, Markdown + KaTeX math editor, `[[Cross-Document Links]]`, and `.md` export.
-- [ ] **Reading Progress & Time Analytics**: Active-time tracker (auto-pauses when idle or unfocused), reading pace (`pages/hr`), estimated time remaining, per-section timings, and Books vs. Papers comparison dashboard.
-- [ ] **Global FTS5 Search & Packaging**: Unified search across document text, highlights, and notes, plus cross-platform installers.
+*(All core v0.1 features implemented!)*
+- [x] **PDF & EPUB Readers**: Multi-tab PDF reader (continuous/single/two-page spread, margin-crop, TOC/thumbnails, Back/Forward jump history, Pinned Reference / Split Peek) and reflowable EPUB reader with custom typography & session restore.
+- [x] **Highlights & Right-Pane Notes**: Multi-color semantic highlights, PDF area/box highlights for figures/equations, two-way jump between highlights and notes, Markdown + KaTeX math editor, `[[Cross-Document Links]]`, and `.md` export.
+- [x] **Reading Progress & Time Analytics**: Active-time tracker (auto-pauses when idle or unfocused), reading pace (`pages/hr`), estimated time remaining, per-section timings, and Books vs. Papers comparison dashboard.
+- [x] **Global FTS5 Search**: Unified `Ctrl+K` search across document text, highlights, and notes.
 
 ---
 
