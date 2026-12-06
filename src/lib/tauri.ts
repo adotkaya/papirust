@@ -1,5 +1,11 @@
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
-import { open as openDialog } from "@tauri-apps/plugin-dialog";
+import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
+import type {
+  CreateHighlightInput,
+  DocumentNote,
+  HighlightItem,
+  UpdateHighlightInput,
+} from "../types/annotations";
 import type {
   BookmarkItem,
   EpubChapter,
@@ -317,4 +323,74 @@ export async function createBookmark(
 export async function deleteBookmark(id: string): Promise<void> {
   if (!isTauriRuntime()) return;
   await invoke("delete_bookmark", { id });
+}
+
+export async function listHighlights(documentId: string): Promise<HighlightItem[]> {
+  if (!isTauriRuntime()) return [];
+  return invoke<HighlightItem[]>("list_highlights", { documentId });
+}
+
+export async function createHighlight(
+  input: CreateHighlightInput,
+): Promise<HighlightItem | null> {
+  if (!isTauriRuntime()) return null;
+  return invoke<HighlightItem>("create_highlight", { input });
+}
+
+export async function updateHighlight(
+  id: string,
+  patch: UpdateHighlightInput,
+): Promise<HighlightItem | null> {
+  if (!isTauriRuntime()) return null;
+  return invoke<HighlightItem | null>("update_highlight", { id, patch });
+}
+
+export async function deleteHighlight(id: string): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke("delete_highlight", { id });
+}
+
+export async function getDocumentNote(documentId: string): Promise<DocumentNote> {
+  if (!isTauriRuntime()) {
+    return {
+      documentId,
+      contentMd: "",
+      updatedAt: "",
+      outgoingLinks: [],
+      backlinks: [],
+    };
+  }
+  return invoke<DocumentNote>("get_document_note", { documentId });
+}
+
+export async function saveDocumentNote(
+  documentId: string,
+  contentMd: string,
+): Promise<DocumentNote> {
+  return invoke<DocumentNote>("save_document_note", { documentId, contentMd });
+}
+
+export async function exportDocumentMarkdown(documentId: string): Promise<string> {
+  if (!isTauriRuntime()) return "";
+  return invoke<string>("export_document_markdown", { documentId });
+}
+
+export async function saveMarkdownExport(
+  documentId: string,
+  targetPath: string,
+): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke("save_markdown_export", { documentId, targetPath });
+}
+
+export async function pickMarkdownSavePath(
+  defaultFileName: string,
+): Promise<string | null> {
+  if (!isTauriRuntime()) return null;
+  const selected = await saveDialog({
+    title: "Export Notes & Highlights as Markdown",
+    defaultPath: defaultFileName,
+    filters: [{ name: "Markdown", extensions: ["md"] }],
+  });
+  return selected ?? null;
 }
