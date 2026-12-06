@@ -23,6 +23,7 @@ import {
   useWorkspaceStore,
 } from "../../stores/useWorkspaceStore";
 import type { DocumentKind } from "../../types/library";
+import { PdfThumbnails } from "../reader/pdf/PdfThumbnails";
 import { ReaderSidebarContent } from "./ReaderSidebarContent";
 
 const TAG_PALETTE = ["#B5653A", "#5E9468", "#4A86B8", "#C25C6C", "#8E66A8"];
@@ -157,6 +158,11 @@ export function SidebarLeft() {
             docId={activeTab.documentId ?? ""}
             format={activeTab.format ?? "pdf"}
             activeTab={leftReaderTab}
+            thumbnailSlot={
+              activeTab.format === "pdf" && activeTab.documentId ? (
+                <PdfThumbnails docId={activeTab.documentId} />
+              ) : undefined
+            }
           />
         </div>
       ) : (

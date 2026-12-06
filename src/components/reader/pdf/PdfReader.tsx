@@ -1,0 +1,796 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { PDFDocumentProxy } from "pdfjs-dist";
+import {
+  ArrowLeft,
+  ArrowRight,
+  Bookmark,
+  ChevronLeft,
+  ChevronRight,
+  Columns2,
+  Crop,
+  File,
+  Loader2,
+  Palette,
+  Pin,
+  Rows3,
+  Search,
+  X,
+  ZoomIn,
+  ZoomOut,
+} from "lucide-react";
+import { pdfDocRegistry, pdfjsLib } from "../../../lib/pdfWorker";
+import {
+  readDocumentBytes,
+  saveDocumentCover,
+  saveReadingProgress,
+} from "../../../lib/tauri";
+import { useLibraryStore } from "../../../stores/useLibraryStore";
+import { useReaderStore } from "../../../stores/useReaderStore";
+import { useWorkspaceStore } from "../../../stores/useWorkspaceStore";
+import type { DocumentItem } from "../../../types/library";
+import type { OutlineItem, ReaderSurface, SavedLocation } from "../../../types/reader";
+import { PdfPageCanvas } from "./PdfPageCanvas";
+import { PdfSplitPeek } from "./PdfSplitPeek";
+
+interface PdfReaderProps {
+  doc: DocumentItem;
+}
+
+const SURFACES: Array<{ id: ReaderSurface; label: string }> = [
+  { id: "match", label: "Match App" },
+  { id: "papyrus", label: "Papyrus" },
+  { id: "sepia", label: "Sepia" },
+  { id: "obsidian", label: "Obsidian" },
+];
+
+async function resolvePdfOutline(pdf: PDFDocumentProxy): Promise<OutlineItem[]> {
+  const rawOutline = await pdf.getOutline();
+  if (!rawOutline || rawOutline.length === 0) return [];
+
+  let counter = 0;
+  const mapItems = async (
+    items: NonNullable<Awaited<ReturnType<PDFDocumentProxy["getOutline"]>>>,
+  ): Promise<OutlineItem[]> => {
+    const out: OutlineItem[] = [];
+    for (const item of items) {
+      counter += 1;
+      let pageNum: number | undefined;
+      try {
+        let dest = item.dest;
+        if (typeof dest === "string") {
+          dest = await pdf.getDestination(dest);
+        }
+        if (Array.isArray(dest) && dest[0]) {
+          const ref = dest[0];
+          const idx = await pdf.getPageIndex(ref as Parameters<PDFDocumentProxy["getPageIndex"]>[0]);
+          pageNum = idx + 1;
+        }
+      } catch {
+        // Ignore unresolvable outline destinations.
+      }
+      const children = item.items?.length ? await mapItems(item.items) : [];
+      out.push({
+        id: `outline-${counter}`,
+        title: item.title || "Untitled Section",
+        page: pageNum,
+        children,
+      });
+    }
+    return out;
+  };
+
+  return mapItems(rawOutline);
+}
+
+export function PdfReader({ doc }: PdfReaderProps) {
+  const appTheme = useWorkspaceStore((s) => s.theme);
+  const readerSurface = useReaderStore((s) => s.readerSurface);
+  const pdfViewMode = useReaderStore((s) => s.pdfViewMode);
+  const pdfZoomMode = useReaderStore((s) => s.pdfZoomMode);
+  const pdfScale = useReaderStore((s) => s.pdfScale);
+  const pdfMarginCrop = useReaderStore((s) => s.pdfMarginCrop);
+  const session = useReaderStore((s) => s.sessions[doc.id]);
+
+  const setReaderSurface = useReaderStore((s) => s.setReaderSurface);
+  const setPdfViewMode = useReaderStore((s) => s.setPdfViewMode);
+  const setPdfZoomMode = useReaderStore((s) => s.setPdfZoomMode);
+  const setPdfScale = useReaderStore((s) => s.setPdfScale);
+  const togglePdfMarginCrop = useReaderStore((s) => s.togglePdfMarginCrop);
+  const initSession = useReaderStore((s) => s.initSession);
+  const updateSession = useReaderStore((s) => s.updateSession);
+  const setOutline = useReaderStore((s) => s.setOutline);
+  const loadBookmarks = useReaderStore((s) => s.loadBookmarks);
+  const addBookmark = useReaderStore((s) => s.addBookmark);
+  const pushJumpHistory = useReaderStore((s) => s.pushJumpHistory);
+  const navigateHistory = useReaderStore((s) => s.navigateHistory);
+  const setPinnedPage = useReaderStore((s) => s.setPinnedPage);
+
+  const [pdf, setPdf] = useState<PDFDocumentProxy | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [basePageSize, setBasePageSize] = useState({ width: 612, height: 792 });
+  const [containerSize, setContainerSize] = useState({ width: 900, height: 700 });
+  const [pageInput, setPageInput] = useState("1");
+  const [surfaceMenuOpen, setSurfaceMenuOpen] = useState(false);
+
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [searchMatches, setSearchMatches] = useState<number[]>([]);
+  const [searchIdx, setSearchIdx] = useState(0);
+  const [searching, setSearching] = useState(false);
+
+  const viewportRef = useRef<HTMLDivElement>(null);
+  const pageRefs = useRef<Record<number, HTMLDivElement | null>>({});
+  const progressTimerRef = useRef<number | null>(null);
+  const restoredRef = useRef(false);
+
+  const initialPage = useMemo(() => {
+    if (!doc.lastLocation) return 1;
+    try {
+      const parsed = JSON.parse(doc.lastLocation) as SavedLocation;
+      return parsed.page && parsed.page >= 1 ? parsed.page : 1;
+    } catch {
+      return 1;
+    }
+  }, [doc.lastLocation]);
+
+  const currentPage = session?.currentPage ?? initialPage;
+  const totalPages = session?.totalPages ?? pdf?.numPages ?? doc.pageCount ?? 0;
+  const pinnedPage = session?.pinnedPage ?? null;
+  const canGoBack = (session?.jumpIndex ?? -1) > 0;
+  const canGoForward =
+    session !== undefined && session.jumpIndex < session.jumpHistory.length - 1;
+
+  // Track container dimensions for Fit Width / Fit Page calculations.
+  useEffect(() => {
+    const el = viewportRef.current;
+    if (!el) return;
+    const ro = new ResizeObserver((entries) => {
+      for (const entry of entries) {
+        setContainerSize({
+          width: entry.contentRect.width,
+          height: entry.contentRect.height,
+        });
+      }
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  // Load PDF bytes, outline, bookmarks, and generate cover if missing.
+  useEffect(() => {
+    let cancelled = false;
+    let loadingTask: ReturnType<typeof pdfjsLib.getDocument> | null = null;
+
+    const loadPdf = async () => {
+      setLoading(true);
+      setError(null);
+      restoredRef.current = false;
+
+      try {
+        const bytes = await readDocumentBytes(doc.id);
+        if (cancelled) return;
+        loadingTask = pdfjsLib.getDocument({ data: bytes });
+        const loadedDoc = await loadingTask.promise;
+        if (cancelled) {
+          void loadingTask.destroy();
+          return;
+        }
+
+        pdfDocRegistry.set(doc.id, loadedDoc);
+        setPdf(loadedDoc);
+
+        const firstPage = await loadedDoc.getPage(1);
+        const vp = firstPage.getViewport({ scale: 1 });
+        if (!cancelled) {
+          setBasePageSize({ width: vp.width, height: vp.height });
+        }
+
+        const safeInitial = Math.min(initialPage, loadedDoc.numPages);
+        initSession(doc.id, {
+          currentPage: safeInitial,
+          totalPages: loadedDoc.numPages,
+          progressPct: (safeInitial / loadedDoc.numPages) * 100,
+        });
+        setPageInput(String(safeInitial));
+
+        const outline = await resolvePdfOutline(loadedDoc);
+        if (!cancelled) {
+          setOutline(doc.id, outline);
+        }
+        await loadBookmarks(doc.id);
+
+        // Generate a real cover thumbnail for PDFs that don't have one yet.
+        if (!doc.coverPath) {
+          const thumbScale = 360 / vp.width;
+          const thumbVp = firstPage.getViewport({ scale: thumbScale });
+          const offscreen = document.createElement("canvas");
+          offscreen.width = Math.floor(thumbVp.width);
+          offscreen.height = Math.floor(thumbVp.height);
+          const ctx = offscreen.getContext("2d");
+          if (ctx) {
+            await firstPage.render({
+              canvas: offscreen,
+              canvasContext: ctx,
+              viewport: thumbVp,
+            }).promise;
+            const blob = await new Promise<Blob | null>((resolve) =>
+              offscreen.toBlob(resolve, "image/png"),
+            );
+            if (blob && !cancelled) {
+              const buf = new Uint8Array(await blob.arrayBuffer());
+              await saveDocumentCover(doc.id, buf);
+              void useLibraryStore.getState().refreshDocuments();
+            }
+          }
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setError(err instanceof Error ? err.message : "Failed to load PDF");
+        }
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    };
+
+    void loadPdf();
+
+    return () => {
+      cancelled = true;
+      pdfDocRegistry.delete(doc.id);
+      if (loadingTask) {
+        void loadingTask.destroy();
+      }
+    };
+  }, [doc.coverPath, doc.id, initSession, initialPage, loadBookmarks, setOutline]);
+
+  const effectiveScale = useMemo(() => {
+    if (pdfZoomMode === "fit-width") {
+      const availWidth = Math.max(280, containerSize.width - 72);
+      const divisor = pdfViewMode === "two-page" ? basePageSize.width * 2 + 20 : basePageSize.width;
+      return Math.min(2.6, Math.max(0.45, availWidth / divisor));
+    }
+    if (pdfZoomMode === "fit-page") {
+      const availWidth = Math.max(280, containerSize.width - 72);
+      const availHeight = Math.max(280, containerSize.height - 56);
+      const divisor = pdfViewMode === "two-page" ? basePageSize.width * 2 + 20 : basePageSize.width;
+      return Math.min(
+        2.6,
+        Math.max(0.45, Math.min(availWidth / divisor, availHeight / basePageSize.height)),
+      );
+    }
+    return pdfScale;
+  }, [basePageSize, containerSize, pdfScale, pdfViewMode, pdfZoomMode]);
+
+  const persistProgress = useCallback(
+    (page: number, numPages: number) => {
+      if (numPages <= 0) return;
+      const pct = (page / numPages) * 100;
+      updateSession(doc.id, { currentPage: page, progressPct: pct });
+      if (progressTimerRef.current) {
+        window.clearTimeout(progressTimerRef.current);
+      }
+      progressTimerRef.current = window.setTimeout(() => {
+        void saveReadingProgress(
+          doc.id,
+          pct,
+          JSON.stringify({ page }),
+          numPages,
+        ).then(() => {
+          void useLibraryStore.getState().refreshDocuments();
+        });
+      }, 600);
+    },
+    [doc.id, updateSession],
+  );
+
+  const jumpToPage = useCallback(
+    (targetPage: number, recordHistory = false) => {
+      if (totalPages <= 0) return;
+      const clamped = Math.min(totalPages, Math.max(1, targetPage));
+      if (recordHistory && clamped !== currentPage) {
+        pushJumpHistory(doc.id, { page: currentPage, label: `Page ${currentPage}` });
+      }
+      setPageInput(String(clamped));
+      persistProgress(clamped, totalPages);
+
+      if (pdfViewMode === "continuous") {
+        const el = pageRefs.current[clamped];
+        el?.scrollIntoView({ behavior: "smooth", block: "start" });
+      }
+    },
+    [currentPage, doc.id, pdfViewMode, persistProgress, pushJumpHistory, totalPages],
+  );
+
+  // Handle jumps requested from Outline / Thumbnails / Bookmarks / History.
+  useEffect(() => {
+    const jump = session?.pendingJump;
+    if (!jump || typeof jump.page !== "number") return;
+    jumpToPage(jump.page, false);
+  }, [jumpToPage, session?.pendingJump]);
+
+  // Restore saved page scroll position once loaded.
+  useEffect(() => {
+    if (!pdf || loading || restoredRef.current) return;
+    restoredRef.current = true;
+    if (pdfViewMode === "continuous" && initialPage > 1) {
+      requestAnimationFrame(() => {
+        pageRefs.current[initialPage]?.scrollIntoView({ block: "start" });
+      });
+    }
+  }, [initialPage, loading, pdf, pdfViewMode]);
+
+  // Observe visible page in continuous scroll mode.
+  useEffect(() => {
+    if (!pdf || pdfViewMode !== "continuous") return;
+    const root = viewportRef.current;
+    if (!root) return;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        let bestPage: number | null = null;
+        let bestRatio = 0;
+        for (const entry of entries) {
+          if (entry.isIntersecting && entry.intersectionRatio > bestRatio) {
+            const attr = entry.target.getAttribute("data-page");
+            if (attr) {
+              bestPage = Number.parseInt(attr, 10);
+              bestRatio = entry.intersectionRatio;
+            }
+          }
+        }
+        if (bestPage && bestPage !== currentPage) {
+          setPageInput(String(bestPage));
+          persistProgress(bestPage, totalPages);
+        }
+      },
+      { root, threshold: [0.2, 0.5, 0.8] },
+    );
+
+    Object.values(pageRefs.current).forEach((el) => {
+      if (el) observer.observe(el);
+    });
+
+    return () => observer.disconnect();
+  }, [currentPage, pdf, pdfViewMode, persistProgress, totalPages]);
+
+  // Ctrl+F toggles in-document search.
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f") {
+        e.preventDefault();
+        setSearchOpen((v) => !v);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
+
+  const runSearch = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!pdf || !searchQuery.trim()) {
+      setSearchMatches([]);
+      return;
+    }
+    setSearching(true);
+    try {
+      const needle = searchQuery.trim().toLowerCase();
+      const hits: number[] = [];
+      for (let p = 1; p <= pdf.numPages; p += 1) {
+        const page = await pdf.getPage(p);
+        const content = await page.getTextContent();
+        const text = content.items
+          .map((item) => ("str" in item ? item.str : ""))
+          .join(" ")
+          .toLowerCase();
+        if (text.includes(needle)) {
+          hits.push(p);
+        }
+      }
+      setSearchMatches(hits);
+      setSearchIdx(0);
+      if (hits.length > 0) {
+        jumpToPage(hits[0], true);
+      }
+    } finally {
+      setSearching(false);
+    }
+  };
+
+  const stepSearch = (delta: 1 | -1) => {
+    if (searchMatches.length === 0) return;
+    const nextIdx = (searchIdx + delta + searchMatches.length) % searchMatches.length;
+    setSearchIdx(nextIdx);
+    jumpToPage(searchMatches[nextIdx], true);
+  };
+
+  const visiblePages = useMemo(() => {
+    if (totalPages <= 0) return [];
+    if (pdfViewMode === "single") return [currentPage];
+    if (pdfViewMode === "two-page") {
+      const left = currentPage % 2 === 1 ? currentPage : currentPage - 1;
+      return left + 1 <= totalPages ? [left, left + 1] : [left];
+    }
+    return Array.from({ length: totalPages }, (_, i) => i + 1);
+  }, [currentPage, pdfViewMode, totalPages]);
+
+  const approxPageHeight = Math.round(basePageSize.height * effectiveScale);
+
+  return (
+    <div className="flex h-full flex-col overflow-hidden bg-[var(--bg-canvas)]">
+      {/* Calm Reader Toolbar */}
+      <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 text-xs select-none">
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            disabled={!canGoBack}
+            title="Back in jump history (Alt+Left)"
+            onClick={() => navigateHistory(doc.id, -1)}
+            className="rounded p-1.5 text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] disabled:opacity-30"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" />
+          </button>
+          <button
+            type="button"
+            disabled={!canGoForward}
+            title="Forward in jump history (Alt+Right)"
+            onClick={() => navigateHistory(doc.id, 1)}
+            className="rounded p-1.5 text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] disabled:opacity-30"
+          >
+            <ArrowRight className="h-3.5 w-3.5" />
+          </button>
+
+          <div className="mx-1 h-4 w-px bg-[var(--border-subtle)]" />
+
+          <button
+            type="button"
+            disabled={currentPage <= 1}
+            onClick={() => jumpToPage(currentPage - (pdfViewMode === "two-page" ? 2 : 1))}
+            className="rounded p-1 text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] disabled:opacity-30"
+          >
+            <ChevronLeft className="h-3.5 w-3.5" />
+          </button>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              const parsed = Number.parseInt(pageInput, 10);
+              if (Number.isFinite(parsed)) jumpToPage(parsed, true);
+            }}
+            className="flex items-center gap-1"
+          >
+            <input
+              value={pageInput}
+              onChange={(e) => setPageInput(e.target.value)}
+              className="w-10 rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-1.5 py-0.5 text-center font-mono-metrics text-[11px] text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
+            />
+            <span className="font-mono-metrics text-[11px] text-[var(--text-muted)]">
+              / {totalPages || "—"}
+            </span>
+          </form>
+          <button
+            type="button"
+            disabled={currentPage >= totalPages}
+            onClick={() => jumpToPage(currentPage + (pdfViewMode === "two-page" ? 2 : 1))}
+            className="rounded p-1 text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] disabled:opacity-30"
+          >
+            <ChevronRight className="h-3.5 w-3.5" />
+          </button>
+        </div>
+
+        {/* Center: View Modes & Zoom */}
+        <div className="flex items-center gap-1.5">
+          <div className="flex items-center rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-0.5">
+            <button
+              type="button"
+              title="Continuous scroll"
+              onClick={() => setPdfViewMode("continuous")}
+              className={`rounded p-1 ${
+                pdfViewMode === "continuous"
+                  ? "bg-[var(--accent-soft)] text-[var(--accent)]"
+                  : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+              }`}
+            >
+              <Rows3 className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              title="Single page"
+              onClick={() => setPdfViewMode("single")}
+              className={`rounded p-1 ${
+                pdfViewMode === "single"
+                  ? "bg-[var(--accent-soft)] text-[var(--accent)]"
+                  : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+              }`}
+            >
+              <File className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              title="Two-page spread"
+              onClick={() => setPdfViewMode("two-page")}
+              className={`rounded p-1 ${
+                pdfViewMode === "two-page"
+                  ? "bg-[var(--accent-soft)] text-[var(--accent)]"
+                  : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+              }`}
+            >
+              <Columns2 className="h-3.5 w-3.5" />
+            </button>
+          </div>
+
+          <div className="flex items-center gap-0.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-1 py-0.5">
+            <button
+              type="button"
+              title="Zoom out"
+              onClick={() => setPdfScale(effectiveScale - 0.15)}
+              className="rounded p-1 text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
+            >
+              <ZoomOut className="h-3.5 w-3.5" />
+            </button>
+            <span className="w-11 text-center font-mono-metrics text-[11px] text-[var(--text-primary)]">
+              {Math.round(effectiveScale * 100)}%
+            </span>
+            <button
+              type="button"
+              title="Zoom in"
+              onClick={() => setPdfScale(effectiveScale + 0.15)}
+              className="rounded p-1 text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
+            >
+              <ZoomIn className="h-3.5 w-3.5" />
+            </button>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setPdfZoomMode(pdfZoomMode === "fit-width" ? "fit-page" : "fit-width")}
+            className="rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 py-1 text-[11px] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+          >
+            {pdfZoomMode === "fit-page" ? "Fit Page" : "Fit Width"}
+          </button>
+        </div>
+
+        {/* Right: Margin Crop, Pin Peek, Surface, Bookmark, Search */}
+        <div className="relative flex items-center gap-1">
+          <button
+            type="button"
+            title="Auto margin-crop"
+            onClick={togglePdfMarginCrop}
+            className={`rounded p-1.5 transition-colors ${
+              pdfMarginCrop
+                ? "bg-[var(--accent-soft)] text-[var(--accent)]"
+                : "text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
+            }`}
+          >
+            <Crop className="h-3.5 w-3.5" />
+          </button>
+
+          <button
+            type="button"
+            title="Pin current page to Split Peek"
+            onClick={() =>
+              setPinnedPage(doc.id, pinnedPage === currentPage ? null : currentPage)
+            }
+            className={`rounded p-1.5 transition-colors ${
+              pinnedPage !== null
+                ? "bg-[var(--accent-soft)] text-[var(--accent)]"
+                : "text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
+            }`}
+          >
+            <Pin className="h-3.5 w-3.5" />
+          </button>
+
+          <button
+            type="button"
+            title="Paper surface theme"
+            onClick={() => setSurfaceMenuOpen((v) => !v)}
+            className="rounded p-1.5 text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
+          >
+            <Palette className="h-3.5 w-3.5" />
+          </button>
+
+          {surfaceMenuOpen && (
+            <div
+              style={{ boxShadow: "var(--shadow-soft)" }}
+              className="absolute right-0 top-9 z-30 w-36 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] p-1"
+            >
+              {SURFACES.map((s) => (
+                <button
+                  key={s.id}
+                  type="button"
+                  onClick={() => {
+                    setReaderSurface(s.id);
+                    setSurfaceMenuOpen(false);
+                  }}
+                  className={`flex w-full items-center justify-between rounded px-2.5 py-1.5 text-left text-xs ${
+                    readerSurface === s.id
+                      ? "bg-[var(--accent-soft)] font-medium text-[var(--accent)]"
+                      : "text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                  }`}
+                >
+                  <span>{s.label}</span>
+                </button>
+              ))}
+            </div>
+          )}
+
+          <button
+            type="button"
+            title="Bookmark this page"
+            onClick={() =>
+              void addBookmark(
+                doc.id,
+                currentPage,
+                JSON.stringify({ page: currentPage }),
+                `Page ${currentPage}`,
+              )
+            }
+            className="rounded p-1.5 text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
+          >
+            <Bookmark className="h-3.5 w-3.5" />
+          </button>
+
+          <button
+            type="button"
+            title="Search in PDF (Ctrl+F)"
+            onClick={() => setSearchOpen((v) => !v)}
+            className={`rounded p-1.5 transition-colors ${
+              searchOpen
+                ? "bg-[var(--accent-soft)] text-[var(--accent)]"
+                : "text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
+            }`}
+          >
+            <Search className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      </div>
+
+      {searchOpen && (
+        <form
+          onSubmit={runSearch}
+          className="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-elevated)]/60 px-3 text-xs"
+        >
+          <div className="flex flex-1 items-center gap-2">
+            <Search className="h-3.5 w-3.5 text-[var(--text-muted)]" />
+            <input
+              autoFocus
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Find in PDF..."
+              className="w-64 bg-transparent text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
+            />
+            <button
+              type="submit"
+              disabled={searching}
+              className="rounded bg-[var(--accent)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--accent-fg)]"
+            >
+              {searching ? "Searching..." : "Find"}
+            </button>
+          </div>
+          <div className="flex items-center gap-1.5 font-mono-metrics text-[11px] text-[var(--text-secondary)]">
+            <span>
+              {searchMatches.length > 0
+                ? `${searchIdx + 1} / ${searchMatches.length} pages`
+                : "0 matches"}
+            </span>
+            <button
+              type="button"
+              disabled={searchMatches.length === 0}
+              onClick={() => stepSearch(-1)}
+              className="rounded p-1 hover:bg-[var(--bg-hover)] disabled:opacity-35"
+            >
+              <ChevronLeft className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              disabled={searchMatches.length === 0}
+              onClick={() => stepSearch(1)}
+              className="rounded p-1 hover:bg-[var(--bg-hover)] disabled:opacity-35"
+            >
+              <ChevronRight className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setSearchOpen(false)}
+              className="rounded p-1 hover:bg-[var(--bg-hover)]"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        </form>
+      )}
+
+      {/* Main PDF Viewport */}
+      <div
+        ref={viewportRef}
+        className="flex flex-1 flex-col items-center overflow-auto bg-[var(--bg-canvas)] px-6 py-6"
+      >
+        {loading ? (
+          <div className="my-auto flex flex-col items-center gap-2 text-xs text-[var(--text-muted)]">
+            <Loader2 className="h-5 w-5 animate-spin text-[var(--accent)]" />
+            <span>Opening {doc.title}...</span>
+          </div>
+        ) : error ? (
+          <div className="my-auto max-w-md rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] p-6 text-center text-xs text-[var(--text-secondary)]">
+            {error}
+          </div>
+        ) : pdf && pdfViewMode === "two-page" ? (
+          <div className="my-auto flex items-start justify-center gap-5">
+            {visiblePages.map((p) => (
+              <PdfPageCanvas
+                key={p}
+                pdf={pdf}
+                pageNumber={p}
+                scale={effectiveScale}
+                marginCrop={pdfMarginCrop}
+                surface={readerSurface}
+                appTheme={appTheme}
+              />
+            ))}
+          </div>
+        ) : pdf && pdfViewMode === "single" ? (
+          <div className="my-auto flex justify-center">
+            <PdfPageCanvas
+              pdf={pdf}
+              pageNumber={currentPage}
+              scale={effectiveScale}
+              marginCrop={pdfMarginCrop}
+              surface={readerSurface}
+              appTheme={appTheme}
+            />
+          </div>
+        ) : pdf ? (
+          <div className="flex flex-col items-center gap-5">
+            {visiblePages.map((p) => {
+              const nearViewport = Math.abs(p - currentPage) <= 3;
+              return (
+                <div
+                  key={p}
+                  data-page={p}
+                  ref={(el) => {
+                    pageRefs.current[p] = el;
+                  }}
+                  style={
+                    nearViewport
+                      ? undefined
+                      : {
+                          width: `${Math.round(basePageSize.width * effectiveScale)}px`,
+                          height: `${approxPageHeight}px`,
+                        }
+                  }
+                  className="flex items-center justify-center"
+                >
+                  {nearViewport ? (
+                    <PdfPageCanvas
+                      pdf={pdf}
+                      pageNumber={p}
+                      scale={effectiveScale}
+                      marginCrop={pdfMarginCrop}
+                      surface={readerSurface}
+                      appTheme={appTheme}
+                    />
+                  ) : (
+                    <div className="h-full w-full rounded-sm border border-[var(--border-subtle)] bg-[var(--bg-surface)]/40" />
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        ) : null}
+      </div>
+
+      {/* Pinned Reference / Split Peek */}
+      {pdf && pinnedPage !== null && (
+        <PdfSplitPeek
+          pdf={pdf}
+          pinnedPage={pinnedPage}
+          totalPages={totalPages}
+          surface={readerSurface}
+          appTheme={appTheme}
+          onChangePage={(p) => setPinnedPage(doc.id, p)}
+          onJumpMain={(p) => jumpToPage(p, true)}
+          onClose={() => setPinnedPage(doc.id, null)}
+        />
+      )}
+    </div>
+  );
+}
