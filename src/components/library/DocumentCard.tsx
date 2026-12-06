@@ -33,21 +33,31 @@ function openDocumentTab(doc: DocumentItem) {
 
 function CoverOrSpine({ doc }: { doc: DocumentItem }) {
   const coverUrl = getCoverUrl(doc.coverPath);
+  const coverQueueRemaining = useLibraryStore((s) => s.coverQueueRemaining);
   const [imgFailed, setImgFailed] = useState(false);
 
   if (coverUrl && !imgFailed) {
     return (
-      <img
-        src={coverUrl}
-        alt={doc.title}
-        onError={() => setImgFailed(true)}
-        className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.02]"
-      />
+      <div className="relative h-full w-full bg-[var(--bg-elevated)]">
+        <img
+          src={coverUrl}
+          alt={doc.title}
+          onError={() => setImgFailed(true)}
+          className="h-full w-full object-cover object-top transition-transform duration-300 group-hover:scale-[1.02] [html[data-theme='obsidian']_&]:brightness-[0.94] [html[data-theme='obsidian']_&]:contrast-[1.02]"
+        />
+      </div>
     );
   }
 
+  const isRenderingPdfThumb =
+    doc.format === "pdf" && !doc.coverPath && doc.fileExists && coverQueueRemaining > 0;
+
   return (
-    <div className="flex h-full w-full flex-col justify-between bg-gradient-to-br from-[var(--bg-elevated)] via-[var(--bg-surface)] to-[var(--bg-canvas)] p-3.5">
+    <div
+      className={`flex h-full w-full flex-col justify-between bg-gradient-to-br from-[var(--bg-elevated)] via-[var(--bg-surface)] to-[var(--bg-canvas)] p-3.5 ${
+        isRenderingPdfThumb ? "animate-pulse" : ""
+      }`}
+    >
       <div className="flex items-center justify-between">
         <span className="rounded bg-[var(--bg-canvas)]/80 px-1.5 py-0.5 text-[10px] font-medium tracking-wider text-[var(--text-secondary)] uppercase font-mono-metrics">
           {doc.format}
@@ -61,14 +71,18 @@ function CoverOrSpine({ doc }: { doc: DocumentItem }) {
         </span>
       </div>
 
-      <div className="my-auto py-2">
-        <div className="line-clamp-4 text-sm leading-snug font-medium text-[var(--text-primary)] font-serif-reader">
-          {doc.title}
+      <div className="my-auto flex flex-col items-center justify-center gap-2 py-2 text-center">
+        <div className="flex h-11 w-11 items-center justify-center rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/75 text-[var(--accent)]/85">
+          {doc.kind === "paper" ? (
+            <FileText className="h-5 w-5" strokeWidth={1.5} />
+          ) : (
+            <BookOpen className="h-5 w-5" strokeWidth={1.5} />
+          )}
         </div>
-        {doc.authors && (
-          <div className="mt-1.5 line-clamp-2 text-[11px] text-[var(--text-secondary)]">
-            {doc.authors}
-          </div>
+        {isRenderingPdfThumb && (
+          <span className="text-[10px] text-[var(--text-muted)]">
+            Rendering preview...
+          </span>
         )}
       </div>
 

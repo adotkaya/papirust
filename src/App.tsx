@@ -14,6 +14,7 @@ import { LibraryView } from "./components/library/LibraryView";
 import { DocumentReader } from "./components/reader/DocumentReader";
 import { useKeyboardShortcuts } from "./hooks/useKeyboardShortcuts";
 import { useLibraryEvents } from "./hooks/useLibraryEvents";
+import { usePdfCoverQueue } from "./hooks/usePdfCoverQueue";
 import { useReadingTimer } from "./hooks/useReadingTimer";
 import { useLibraryStore } from "./stores/useLibraryStore";
 import { useReaderStore } from "./stores/useReaderStore";
@@ -37,6 +38,7 @@ export default function App() {
 
   useKeyboardShortcuts();
   useReadingTimer();
+  usePdfCoverQueue();
   const { isDraggingFiles } = useLibraryEvents();
 
   useEffect(() => {
