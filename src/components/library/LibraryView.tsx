@@ -13,6 +13,7 @@ import {
 import { useLibraryStore } from "../../stores/useLibraryStore";
 import { LibraryKind, useWorkspaceStore } from "../../stores/useWorkspaceStore";
 import type { LibrarySortBy } from "../../types/library";
+import { SelectDropdown } from "../ui/SelectDropdown";
 import { DocumentGridCard, DocumentListRow } from "./DocumentCard";
 
 export function LibraryView() {
@@ -136,18 +137,18 @@ export function LibraryView() {
               />
             </div>
 
-            <select
+            <SelectDropdown<LibrarySortBy>
               value={sortBy}
-              onChange={(e) => setSortBy(e.target.value as LibrarySortBy)}
-              aria-label="Sort library"
-              className="h-8 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 text-xs text-[var(--text-secondary)] focus:border-[var(--accent)] focus:outline-none"
-            >
-              <option value="last_opened">Recently Opened</option>
-              <option value="created_at">Recently Added</option>
-              <option value="title">Title (A–Z)</option>
-              <option value="progress">Progress</option>
-              <option value="reading_time">Reading Time</option>
-            </select>
+              onChange={setSortBy}
+              ariaLabel="Sort library"
+              options={[
+                { value: "last_opened", label: "Recently Opened" },
+                { value: "created_at", label: "Recently Added" },
+                { value: "title", label: "Title (A–Z)" },
+                { value: "progress", label: "Progress" },
+                { value: "reading_time", label: "Reading Time" },
+              ]}
+            />
 
             <div className="flex items-center rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-0.5">
               <button

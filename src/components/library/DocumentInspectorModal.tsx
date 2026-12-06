@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Loader2, Sparkles, X } from "lucide-react";
 import { useLibraryStore } from "../../stores/useLibraryStore";
 import type { DocumentKind, DocumentStatus } from "../../types/library";
+import { SelectDropdown } from "../ui/SelectDropdown";
 
 export function DocumentInspectorModal() {
   const editingDocumentId = useLibraryStore((s) => s.editingDocumentId);
@@ -148,30 +149,32 @@ export function DocumentInspectorModal() {
               <label className="mb-1 block text-[11px] font-medium text-[var(--text-secondary)]">
                 Kind
               </label>
-              <select
+              <SelectDropdown<DocumentKind>
                 value={kind}
-                onChange={(e) => setKind(e.target.value as DocumentKind)}
-                className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-2 text-xs text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
-              >
-                <option value="book">Book</option>
-                <option value="paper">Paper</option>
-              </select>
+                onChange={setKind}
+                ariaLabel="Document kind"
+                options={[
+                  { value: "book", label: "Book" },
+                  { value: "paper", label: "Paper" },
+                ]}
+              />
             </div>
 
             <div>
               <label className="mb-1 block text-[11px] font-medium text-[var(--text-secondary)]">
                 Status
               </label>
-              <select
+              <SelectDropdown<DocumentStatus>
                 value={status}
-                onChange={(e) => setStatus(e.target.value as DocumentStatus)}
-                className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-2 text-xs text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
-              >
-                <option value="unread">Unread</option>
-                <option value="reading">Reading</option>
-                <option value="finished">Finished</option>
-                <option value="archived">Archived</option>
-              </select>
+                onChange={setStatus}
+                ariaLabel="Reading status"
+                options={[
+                  { value: "unread", label: "Unread" },
+                  { value: "reading", label: "Reading" },
+                  { value: "finished", label: "Finished" },
+                  { value: "archived", label: "Archived" },
+                ]}
+              />
             </div>
 
             <div>

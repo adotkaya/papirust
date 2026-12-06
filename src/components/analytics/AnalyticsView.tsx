@@ -14,6 +14,7 @@ import { useAnalyticsStore } from "../../stores/useAnalyticsStore";
 import { useLibraryStore } from "../../stores/useLibraryStore";
 import { useWorkspaceStore } from "../../stores/useWorkspaceStore";
 import type { DailyActivityItem, DocumentAnalyticsRow } from "../../types/analytics";
+import { SelectDropdown } from "../ui/SelectDropdown";
 
 function formatDuration(seconds: number): string {
   if (seconds <= 0) return "0m";
@@ -330,15 +331,16 @@ export function AnalyticsView() {
                   </button>
                 ))}
               </div>
-              <select
+              <SelectDropdown<"time" | "progress" | "pace">
                 value={sortBy}
-                onChange={(e) => setSortBy(e.target.value as "time" | "progress" | "pace")}
-                className="rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-1 text-xs text-[var(--text-secondary)] focus:outline-none"
-              >
-                <option value="time">Sort: Time Spent</option>
-                <option value="progress">Sort: % Read</option>
-                <option value="pace">Sort: Pace</option>
-              </select>
+                onChange={setSortBy}
+                ariaLabel="Sort documents"
+                options={[
+                  { value: "time", label: "Sort: Time Spent" },
+                  { value: "progress", label: "Sort: % Read" },
+                  { value: "pace", label: "Sort: Pace" },
+                ]}
+              />
             </div>
           </div>
 
