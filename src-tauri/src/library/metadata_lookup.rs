@@ -1,8 +1,36 @@
 use std::time::Duration;
 
+use regex::Regex;
 use serde::{Deserialize, Serialize};
 
 use crate::formats::extract_year_from_str;
+
+pub fn is_valid_doi(doi: &str) -> bool {
+    let trimmed = doi.trim();
+    if trimmed.is_empty()
+        || trimmed.contains("..")
+        || trimmed.contains('?')
+        || trimmed.contains('#')
+        || trimmed.contains('@')
+        || trimmed.chars().any(char::is_whitespace)
+    {
+        return false;
+    }
+    let Ok(re) = Regex::new(r"^10\.\d{4,9}/[-._;()/:A-Za-z0-9]+$") else {
+        return false;
+    };
+    re.is_match(trimmed)
+}
+
+pub fn is_valid_arxiv_id(arxiv_id: &str) -> bool {
+    let trimmed = arxiv_id.trim();
+    let Ok(re) =
+        Regex::new(r"^(?:\d{4}\.\d{4,5}(?:v\d+)?|[a-z\-]+(?:\.[A-Z]{2})?/\d{7}(?:v\d+)?)$")
+    else {
+        return false;
+    };
+    re.is_match(trimmed)
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -56,6 +84,9 @@ pub async fn lookup_paper_metadata(
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
     {
+        if !is_valid_doi(&clean_doi) {
+            return Err("Invalid DOI format".to_string());
+        }
         let url = format!("https://api.crossref.org/works/{clean_doi}");
         let resp = client
             .get(&url)
@@ -122,6 +153,9 @@ pub async fn lookup_paper_metadata(
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
     {
+        if !is_valid_arxiv_id(&clean_arxiv) {
+            return Err("Invalid arXiv ID format".to_string());
+        }
         let url = format!("https://export.arxiv.org/api/query?id_list={clean_arxiv}");
         let resp = client
             .get(&url)
@@ -183,4 +217,29 @@ pub async fn lookup_paper_metadata(
     }
 
     Err("Provide a DOI or arXiv ID to look up metadata".to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn validates_doi_and_rejects_injection_payloads() {
+        assert!(is_valid_doi("10.5555/3295222.3295349"));
+        assert!(is_valid_doi("10.1145/3368089.3409741"));
+        assert!(!is_valid_doi("../../admin"));
+        assert!(!is_valid_doi("10.1000/foo?x=1"));
+        assert!(!is_valid_doi("10.1000/foo#frag"));
+        assert!(!is_valid_doi("10.1000/foo@evil.com"));
+        assert!(!is_valid_doi("10.1000/foo bar"));
+    }
+
+    #[test]
+    fn validates_arxiv_id_and_rejects_injection_payloads() {
+        assert!(is_valid_arxiv_id("1706.03762"));
+        assert!(is_valid_arxiv_id("1706.03762v7"));
+        assert!(is_valid_arxiv_id("cs.CL/0501001"));
+        assert!(!is_valid_arxiv_id("1706.03762&max_results=999"));
+        assert!(!is_valid_arxiv_id("../../etc/passwd"));
+    }
 }

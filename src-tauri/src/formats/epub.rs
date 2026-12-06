@@ -31,11 +31,18 @@ fn extension_from_media_type(media_type: &str, href: &str) -> String {
         "image/webp" => "webp".to_string(),
         "image/gif" => "gif".to_string(),
         "image/jpeg" | "image/jpg" => "jpg".to_string(),
-        _ => Path::new(href)
+        _ => match Path::new(href)
             .extension()
             .and_then(|e| e.to_str())
             .map(|e| e.to_ascii_lowercase())
-            .unwrap_or_else(|| "jpg".to_string()),
+            .as_deref()
+        {
+            Some("png") => "png".to_string(),
+            Some("webp") => "webp".to_string(),
+            Some("gif") => "gif".to_string(),
+            Some("jpg" | "jpeg") => "jpg".to_string(),
+            _ => "jpg".to_string(),
+        },
     }
 }
 
@@ -70,17 +77,19 @@ fn strip_xml_tags(raw: &str) -> String {
     out.trim().to_string()
 }
 
+const MAX_ZIP_ENTRY_BYTES: u64 = 10 * 1024 * 1024;
+
 fn read_zip_string(archive: &mut ZipArchive<File>, entry_name: &str) -> Option<String> {
-    let mut entry = archive.by_name(entry_name).ok()?;
+    let entry = archive.by_name(entry_name).ok()?;
     let mut buf = String::new();
-    entry.read_to_string(&mut buf).ok()?;
+    entry.take(MAX_ZIP_ENTRY_BYTES).read_to_string(&mut buf).ok()?;
     Some(buf)
 }
 
 fn read_zip_bytes(archive: &mut ZipArchive<File>, entry_name: &str) -> Option<Vec<u8>> {
-    let mut entry = archive.by_name(entry_name).ok()?;
+    let entry = archive.by_name(entry_name).ok()?;
     let mut buf = Vec::new();
-    entry.read_to_end(&mut buf).ok()?;
+    entry.take(MAX_ZIP_ENTRY_BYTES).read_to_end(&mut buf).ok()?;
     Some(buf)
 }
 

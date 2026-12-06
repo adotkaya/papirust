@@ -32,22 +32,46 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .register_uri_scheme_protocol("papirust-cover", |ctx, request| {
             let filename = request.uri().path().trim_start_matches('/');
-            if filename.is_empty()
-                || filename.contains("..")
-                || filename.contains('/')
-                || filename.contains('\\')
-            {
+            let valid_filename = !filename.is_empty()
+                && !filename.starts_with('.')
+                && !filename.contains("..")
+                && filename
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'));
+
+            if !valid_filename {
                 return Response::builder()
                     .status(StatusCode::BAD_REQUEST)
                     .body(Vec::new())
                     .unwrap();
             }
+
             let paths = ctx.app_handle().state::<LibraryPaths>();
-            let full_path = paths.covers_dir.join(filename);
-            match std::fs::read(&full_path) {
+            let Ok(canonical_covers) = paths.covers_dir.canonicalize() else {
+                return Response::builder()
+                    .status(StatusCode::NOT_FOUND)
+                    .body(Vec::new())
+                    .unwrap();
+            };
+            let full_path = canonical_covers.join(filename);
+            let Ok(canonical_file) = full_path.canonicalize() else {
+                return Response::builder()
+                    .status(StatusCode::NOT_FOUND)
+                    .body(Vec::new())
+                    .unwrap();
+            };
+            if !canonical_file.starts_with(&canonical_covers) {
+                return Response::builder()
+                    .status(StatusCode::FORBIDDEN)
+                    .body(Vec::new())
+                    .unwrap();
+            }
+
+            match std::fs::read(&canonical_file) {
                 Ok(bytes) => Response::builder()
                     .status(StatusCode::OK)
                     .header("Content-Type", mime_from_ext(filename))
+                    .header("X-Content-Type-Options", "nosniff")
                     .header("Cache-Control", "max-age=86400")
                     .body(bytes)
                     .unwrap(),

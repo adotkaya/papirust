@@ -585,8 +585,10 @@ pub fn delete_document(db: &Database, covers_dir: &Path, id: &str) -> Result<(),
     };
 
     if let Some(filename) = cover_path {
-        let target = covers_dir.join(filename);
-        let _ = std::fs::remove_file(target);
+        if !filename.contains("..") && !filename.contains('/') && !filename.contains('\\') {
+            let target = covers_dir.join(filename);
+            let _ = std::fs::remove_file(target);
+        }
     }
 
     Ok(())
