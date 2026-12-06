@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import { Upload } from "lucide-react";
 import { AnalyticsView } from "./components/analytics/AnalyticsView";
 import { CommandPalette } from "./components/layout/CommandPalette";
+import { ErrorBoundary } from "./components/layout/ErrorBoundary";
 import { IconRail } from "./components/layout/IconRail";
 import { ResizeHandle } from "./components/layout/ResizeHandle";
 import { RightPane } from "./components/layout/RightPane";
@@ -78,7 +79,9 @@ export default function App() {
             {activeTab?.type === "analytics" ? (
               <AnalyticsView />
             ) : activeTab?.type === "document" && activeTab.documentId ? (
-              <DocumentReader documentId={activeTab.documentId} />
+              <ErrorBoundary label="Reader" key={activeTab.documentId}>
+                <DocumentReader documentId={activeTab.documentId} />
+              </ErrorBoundary>
             ) : (
               <LibraryView />
             )}
@@ -91,7 +94,9 @@ export default function App() {
                 currentWidth={rightPaneWidth}
                 onResize={setRightPaneWidth}
               />
-              <RightPane />
+              <ErrorBoundary label="Right Pane">
+                <RightPane />
+              </ErrorBoundary>
             </>
           )}
         </div>

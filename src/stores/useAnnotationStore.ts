@@ -18,6 +18,8 @@ import type {
 } from "../types/annotations";
 import { useLibraryStore } from "./useLibraryStore";
 
+export const EMPTY_HIGHLIGHTS: HighlightItem[] = [];
+
 interface AnnotationState {
   highlightsByDoc: Record<string, HighlightItem[]>;
   notesByDoc: Record<string, DocumentNote>;

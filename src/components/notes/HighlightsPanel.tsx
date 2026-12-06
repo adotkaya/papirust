@@ -4,7 +4,10 @@ import rehypeKatex from "rehype-katex";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
 import { ArrowUpRight, Download, Trash2 } from "lucide-react";
-import { useAnnotationStore } from "../../stores/useAnnotationStore";
+import {
+  EMPTY_HIGHLIGHTS,
+  useAnnotationStore,
+} from "../../stores/useAnnotationStore";
 import { useLibraryStore } from "../../stores/useLibraryStore";
 import { useReaderStore } from "../../stores/useReaderStore";
 import {
@@ -179,7 +182,8 @@ function HighlightCard({
 
 export function HighlightsPanel({ documentId }: { documentId: string }) {
   const doc = useLibraryStore((s) => s.documents.find((d) => d.id === documentId));
-  const highlights = useAnnotationStore((s) => s.highlightsByDoc[documentId] ?? []);
+  const highlights =
+    useAnnotationStore((s) => s.highlightsByDoc[documentId]) ?? EMPTY_HIGHLIGHTS;
   const focusedHighlightId = useAnnotationStore((s) => s.focusedHighlightId);
   const colorFilter = useAnnotationStore((s) => s.colorFilter);
   const setColorFilter = useAnnotationStore((s) => s.setColorFilter);

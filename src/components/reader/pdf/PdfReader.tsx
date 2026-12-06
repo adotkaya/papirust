@@ -25,7 +25,10 @@ import {
   saveDocumentCover,
   saveReadingProgress,
 } from "../../../lib/tauri";
-import { useAnnotationStore } from "../../../stores/useAnnotationStore";
+import {
+  EMPTY_HIGHLIGHTS,
+  useAnnotationStore,
+} from "../../../stores/useAnnotationStore";
 import { useLibraryStore } from "../../../stores/useLibraryStore";
 import { useReaderStore } from "../../../stores/useReaderStore";
 import { useWorkspaceStore } from "../../../stores/useWorkspaceStore";
@@ -126,7 +129,8 @@ export function PdfReader({ doc }: PdfReaderProps) {
     null,
   );
 
-  const highlights = useAnnotationStore((s) => s.highlightsByDoc[doc.id] ?? []);
+  const highlights =
+    useAnnotationStore((s) => s.highlightsByDoc[doc.id]) ?? EMPTY_HIGHLIGHTS;
   const focusedHighlightId = useAnnotationStore((s) => s.focusedHighlightId);
   const areaSelectMode = useAnnotationStore((s) => s.areaSelectMode);
   const addHighlight = useAnnotationStore((s) => s.addHighlight);

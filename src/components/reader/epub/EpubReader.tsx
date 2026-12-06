@@ -16,7 +16,10 @@ import {
   getEpubManifest,
   saveReadingProgress,
 } from "../../../lib/tauri";
-import { useAnnotationStore } from "../../../stores/useAnnotationStore";
+import {
+  EMPTY_HIGHLIGHTS,
+  useAnnotationStore,
+} from "../../../stores/useAnnotationStore";
 import { useLibraryStore } from "../../../stores/useLibraryStore";
 import { useReaderStore } from "../../../stores/useReaderStore";
 import { useWorkspaceStore } from "../../../stores/useWorkspaceStore";
@@ -113,7 +116,8 @@ export function EpubReader({ doc }: EpubReaderProps) {
     anchorY: number;
   } | null>(null);
 
-  const highlights = useAnnotationStore((s) => s.highlightsByDoc[doc.id] ?? []);
+  const highlights =
+    useAnnotationStore((s) => s.highlightsByDoc[doc.id]) ?? EMPTY_HIGHLIGHTS;
   const focusedHighlightId = useAnnotationStore((s) => s.focusedHighlightId);
   const addHighlight = useAnnotationStore((s) => s.addHighlight);
   const setFocusedHighlightId = useAnnotationStore((s) => s.setFocusedHighlightId);
