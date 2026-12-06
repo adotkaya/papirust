@@ -3,6 +3,8 @@ use std::fs::File;
 use std::io::Read;
 use std::path::Path;
 
+use regex::Regex;
+use serde::Serialize;
 use zip::ZipArchive;
 
 use super::{
@@ -17,12 +19,29 @@ struct ManifestItem {
 }
 
 fn resolve_zip_path(base_dir: &str, href: &str) -> String {
-    let cleaned = href.split('#').next().unwrap_or(href).trim_start_matches('/');
-    if base_dir.is_empty() {
-        cleaned.to_string()
-    } else {
-        format!("{}/{}", base_dir.trim_end_matches('/'), cleaned)
+    let cleaned = href.split('#').next().unwrap_or(href).trim();
+    if cleaned.starts_with('/') {
+        return cleaned.trim_start_matches('/').to_string();
     }
+    let mut parts: Vec<&str> = if base_dir.is_empty() {
+        Vec::new()
+    } else {
+        base_dir
+            .trim_matches('/')
+            .split('/')
+            .filter(|s| !s.is_empty())
+            .collect()
+    };
+    for seg in cleaned.split('/') {
+        match seg {
+            "" | "." => {}
+            ".." => {
+                parts.pop();
+            }
+            other => parts.push(other),
+        }
+    }
+    parts.join("/")
 }
 
 fn extension_from_media_type(media_type: &str, href: &str) -> String {
@@ -246,6 +265,448 @@ pub fn extract_epub_metadata(path: &Path) -> Result<ExtractedMetadata, FormatErr
     })
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EpubSpineItem {
+    pub index: usize,
+    pub id: String,
+    pub href: String,
+    pub title: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EpubTocItem {
+    pub title: String,
+    pub href: String,
+    pub spine_index: Option<usize>,
+    pub children: Vec<EpubTocItem>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EpubManifest {
+    pub spine: Vec<EpubSpineItem>,
+    pub toc: Vec<EpubTocItem>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EpubChapter {
+    pub spine_index: usize,
+    pub title: String,
+    pub html: String,
+}
+
+struct ParsedOpf {
+    opf_dir: String,
+    manifest: HashMap<String, ManifestItem>,
+    spine_ids: Vec<String>,
+    nav_href: Option<String>,
+    ncx_href: Option<String>,
+}
+
+fn parse_opf(archive: &mut ZipArchive<File>) -> Result<ParsedOpf, FormatError> {
+    let container_xml = read_zip_string(archive, "META-INF/container.xml")
+        .ok_or(FormatError::Unsupported)?;
+    let container_doc = roxmltree::Document::parse(&container_xml)?;
+
+    let opf_path = container_doc
+        .descendants()
+        .find(|n| n.has_tag_name("rootfile"))
+        .and_then(|n| n.attribute("full-path"))
+        .ok_or(FormatError::Unsupported)?
+        .to_string();
+
+    let opf_dir = opf_path
+        .rsplit_once('/')
+        .map(|(dir, _)| dir.to_string())
+        .unwrap_or_default();
+
+    let opf_xml = read_zip_string(archive, &opf_path).ok_or(FormatError::Unsupported)?;
+    let opf_doc = roxmltree::Document::parse(&opf_xml)?;
+
+    let mut manifest: HashMap<String, ManifestItem> = HashMap::new();
+    let mut nav_href: Option<String> = None;
+    let mut ncx_href: Option<String> = None;
+
+    for node in opf_doc
+        .descendants()
+        .filter(|n| n.is_element() && n.tag_name().name() == "item")
+    {
+        if let (Some(id), Some(href)) = (node.attribute("id"), node.attribute("href")) {
+            let media_type = node.attribute("media-type").unwrap_or("").to_string();
+            let properties = node.attribute("properties").unwrap_or("").to_string();
+            if properties.split_whitespace().any(|p| p == "nav") {
+                nav_href = Some(href.to_string());
+            }
+            if media_type == "application/x-dtbncx+xml" {
+                ncx_href = Some(href.to_string());
+            }
+            manifest.insert(
+                id.to_string(),
+                ManifestItem {
+                    href: href.to_string(),
+                    media_type,
+                    properties,
+                },
+            );
+        }
+    }
+
+    let spine_ids: Vec<String> = opf_doc
+        .descendants()
+        .filter(|n| n.is_element() && n.tag_name().name() == "itemref")
+        .filter_map(|n| n.attribute("idref").map(|s| s.to_string()))
+        .collect();
+
+    Ok(ParsedOpf {
+        opf_dir,
+        manifest,
+        spine_ids,
+        nav_href,
+        ncx_href,
+    })
+}
+
+fn collect_nav_list(
+    ol_node: roxmltree::Node<'_, '_>,
+    nav_dir: &str,
+    spine_map: &HashMap<String, usize>,
+) -> Vec<EpubTocItem> {
+    let mut items = Vec::new();
+    for li in ol_node
+        .children()
+        .filter(|n| n.is_element() && n.tag_name().name() == "li")
+    {
+        let link = li
+            .children()
+            .find(|n| n.is_element() && n.tag_name().name() == "a");
+        let span = li
+            .children()
+            .find(|n| n.is_element() && n.tag_name().name() == "span");
+
+        let title = link
+            .or(span)
+            .map(|n| {
+                n.descendants()
+                    .filter_map(|d| d.text())
+                    .collect::<Vec<_>>()
+                    .join(" ")
+                    .split_whitespace()
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            })
+            .unwrap_or_default();
+
+        let raw_href = link.and_then(|n| n.attribute("href")).unwrap_or("");
+        let resolved_zip = if raw_href.is_empty() {
+            String::new()
+        } else {
+            resolve_zip_path(nav_dir, raw_href)
+        };
+        let fragment = raw_href
+            .split_once('#')
+            .map(|(_, f)| format!("#{f}"))
+            .unwrap_or_default();
+        let full_href = format!("{resolved_zip}{fragment}");
+        let spine_index = spine_map.get(&resolved_zip).copied();
+
+        let children = li
+            .children()
+            .find(|n| n.is_element() && n.tag_name().name() == "ol")
+            .map(|sub_ol| collect_nav_list(sub_ol, nav_dir, spine_map))
+            .unwrap_or_default();
+
+        if !title.is_empty() {
+            items.push(EpubTocItem {
+                title,
+                href: full_href,
+                spine_index,
+                children,
+            });
+        }
+    }
+    items
+}
+
+fn collect_ncx_points(
+    parent: roxmltree::Node<'_, '_>,
+    ncx_dir: &str,
+    spine_map: &HashMap<String, usize>,
+) -> Vec<EpubTocItem> {
+    let mut items = Vec::new();
+    for np in parent
+        .children()
+        .filter(|n| n.is_element() && n.tag_name().name() == "navPoint")
+    {
+        let title = np
+            .children()
+            .find(|n| n.is_element() && n.tag_name().name() == "navLabel")
+            .and_then(|nl| {
+                nl.descendants()
+                    .find(|n| n.is_element() && n.tag_name().name() == "text")
+            })
+            .and_then(|t| t.text())
+            .map(|s| s.split_whitespace().collect::<Vec<_>>().join(" "))
+            .unwrap_or_default();
+
+        let raw_src = np
+            .children()
+            .find(|n| n.is_element() && n.tag_name().name() == "content")
+            .and_then(|c| c.attribute("src"))
+            .unwrap_or("");
+
+        let resolved_zip = if raw_src.is_empty() {
+            String::new()
+        } else {
+            resolve_zip_path(ncx_dir, raw_src)
+        };
+        let fragment = raw_src
+            .split_once('#')
+            .map(|(_, f)| format!("#{f}"))
+            .unwrap_or_default();
+        let full_href = format!("{resolved_zip}{fragment}");
+        let spine_index = spine_map.get(&resolved_zip).copied();
+
+        let children = collect_ncx_points(np, ncx_dir, spine_map);
+        if !title.is_empty() {
+            items.push(EpubTocItem {
+                title,
+                href: full_href,
+                spine_index,
+                children,
+            });
+        }
+    }
+    items
+}
+
+pub fn load_epub_manifest(path: &Path) -> Result<EpubManifest, FormatError> {
+    let file = File::open(path)?;
+    let mut archive = ZipArchive::new(file)?;
+    let parsed = parse_opf(&mut archive)?;
+
+    let mut spine = Vec::new();
+    let mut spine_map: HashMap<String, usize> = HashMap::new();
+
+    for (idx, idref) in parsed.spine_ids.iter().enumerate() {
+        if let Some(item) = parsed.manifest.get(idref) {
+            let zip_href = resolve_zip_path(&parsed.opf_dir, &item.href);
+            spine_map.insert(zip_href.clone(), idx);
+            let label = Path::new(&item.href)
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("Chapter")
+                .replace(['_', '-'], " ");
+            spine.push(EpubSpineItem {
+                index: idx,
+                id: idref.clone(),
+                href: zip_href,
+                title: format!("{} {}", idx + 1, label),
+            });
+        }
+    }
+
+    let mut toc: Vec<EpubTocItem> = Vec::new();
+
+    if let Some(nav_href) = &parsed.nav_href {
+        let nav_zip = resolve_zip_path(&parsed.opf_dir, nav_href);
+        let nav_dir = nav_zip
+            .rsplit_once('/')
+            .map(|(d, _)| d)
+            .unwrap_or("");
+        if let Some(nav_xml) = read_zip_string(&mut archive, &nav_zip) {
+            if let Ok(nav_doc) = roxmltree::Document::parse(&nav_xml) {
+                let toc_nav = nav_doc.descendants().find(|n| {
+                    n.is_element()
+                        && n.tag_name().name() == "nav"
+                        && n.attributes().any(|a| a.value() == "toc")
+                });
+                if let Some(nav) = toc_nav {
+                    if let Some(ol) = nav
+                        .children()
+                        .find(|n| n.is_element() && n.tag_name().name() == "ol")
+                    {
+                        toc = collect_nav_list(ol, nav_dir, &spine_map);
+                    }
+                }
+            }
+        }
+    }
+
+    if toc.is_empty() {
+        if let Some(ncx_href) = &parsed.ncx_href {
+            let ncx_zip = resolve_zip_path(&parsed.opf_dir, ncx_href);
+            let ncx_dir = ncx_zip
+                .rsplit_once('/')
+                .map(|(d, _)| d)
+                .unwrap_or("");
+            if let Some(ncx_xml) = read_zip_string(&mut archive, &ncx_zip) {
+                if let Ok(ncx_doc) = roxmltree::Document::parse(&ncx_xml) {
+                    if let Some(nav_map) = ncx_doc
+                        .descendants()
+                        .find(|n| n.is_element() && n.tag_name().name() == "navMap")
+                    {
+                        toc = collect_ncx_points(nav_map, ncx_dir, &spine_map);
+                    }
+                }
+            }
+        }
+    }
+
+    if toc.is_empty() {
+        toc = spine
+            .iter()
+            .map(|s| EpubTocItem {
+                title: s.title.clone(),
+                href: s.href.clone(),
+                spine_index: Some(s.index),
+                children: Vec::new(),
+            })
+            .collect();
+    }
+
+    Ok(EpubManifest { spine, toc })
+}
+
+fn extract_body_inner(xhtml: &str) -> String {
+    let body_re = Regex::new(r"(?is)<body[^>]*>(.*)</body>").ok();
+    if let Some(re) = body_re {
+        if let Some(cap) = re.captures(xhtml) {
+            if let Some(m) = cap.get(1) {
+                return m.as_str().to_string();
+            }
+        }
+    }
+    xhtml.to_string()
+}
+
+fn sanitize_and_rewrite_html(
+    raw_html: &str,
+    chapter_dir: &str,
+    doc_id: &str,
+    asset_base_url: &str,
+) -> String {
+    let mut html = extract_body_inner(raw_html);
+
+    for tag in ["script", "iframe", "object"] {
+        let pattern = format!(r"(?is)<{tag}\b[^>]*>.*?</{tag}>");
+        if let Ok(re) = Regex::new(&pattern) {
+            html = re.replace_all(&html, "").into_owned();
+        }
+    }
+    if let Ok(re) = Regex::new(r"(?is)<embed\b[^>]*?/?>") {
+        html = re.replace_all(&html, "").into_owned();
+    }
+    if let Ok(re) = Regex::new(r#"(?is)\s+on[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)"#) {
+        html = re.replace_all(&html, "").into_owned();
+    }
+    if let Ok(re) = Regex::new(r"(?is)javascript\s*:") {
+        html = re.replace_all(&html, "blocked:").into_owned();
+    }
+
+    let base = asset_base_url.trim_end_matches('/');
+    if let Ok(img_re) =
+        Regex::new(r#"(?is)(<(?:img|image)\b[^>]*?\b(?:src|href|xlink:href)\s*=\s*)(["'])([^"']+)["']"#)
+    {
+        html = img_re
+            .replace_all(&html, |caps: &regex::Captures<'_>| {
+                let prefix = &caps[1];
+                let quote = &caps[2];
+                let url = caps[3].trim();
+                if url.starts_with("http://")
+                    || url.starts_with("https://")
+                    || url.starts_with("data:")
+                    || url.starts_with("papirust-epub:")
+                {
+                    format!("{prefix}{quote}{url}{quote}")
+                } else {
+                    let resolved = resolve_zip_path(chapter_dir, url);
+                    format!("{prefix}{quote}{base}/{doc_id}/{resolved}{quote}")
+                }
+            })
+            .into_owned();
+    }
+
+    html
+}
+
+pub fn load_epub_chapter(
+    path: &Path,
+    doc_id: &str,
+    spine_index: usize,
+    asset_base_url: &str,
+) -> Result<EpubChapter, FormatError> {
+    let file = File::open(path)?;
+    let mut archive = ZipArchive::new(file)?;
+    let parsed = parse_opf(&mut archive)?;
+
+    let idref = parsed
+        .spine_ids
+        .get(spine_index)
+        .ok_or(FormatError::Unsupported)?;
+    let item = parsed
+        .manifest
+        .get(idref)
+        .ok_or(FormatError::Unsupported)?;
+
+    let zip_entry = resolve_zip_path(&parsed.opf_dir, &item.href);
+    let chapter_dir = zip_entry
+        .rsplit_once('/')
+        .map(|(d, _)| d)
+        .unwrap_or("");
+
+    let raw_xhtml = read_zip_string(&mut archive, &zip_entry).ok_or(FormatError::Unsupported)?;
+    let html = sanitize_and_rewrite_html(&raw_xhtml, chapter_dir, doc_id, asset_base_url);
+
+    let title_re = Regex::new(r"(?is)<h[1-3][^>]*>(.*?)</h[1-3]>").ok();
+    let title = title_re
+        .and_then(|re| re.captures(&html))
+        .and_then(|cap| cap.get(1))
+        .map(|m| strip_xml_tags(m.as_str()))
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| format!("Chapter {}", spine_index + 1));
+
+    Ok(EpubChapter {
+        spine_index,
+        title,
+        html,
+    })
+}
+
+pub fn read_epub_resource(path: &Path, entry_path: &str) -> Option<(Vec<u8>, &'static str)> {
+    let cleaned = entry_path.trim_start_matches('/');
+    if cleaned.is_empty() || cleaned.contains("..") || cleaned.contains('\\') {
+        return None;
+    }
+
+    let file = File::open(path).ok()?;
+    let mut archive = ZipArchive::new(file).ok()?;
+    let bytes = read_zip_bytes(&mut archive, cleaned)?;
+
+    let ext = cleaned
+        .rsplit('.')
+        .next()
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    let mime = match ext.as_str() {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "webp" => "image/webp",
+        "gif" => "image/gif",
+        "svg" => "image/svg+xml",
+        "css" => "text/css",
+        "woff2" => "font/woff2",
+        "woff" => "font/woff",
+        "ttf" => "font/ttf",
+        "otf" => "font/otf",
+        _ => "application/octet-stream",
+    };
+
+    Some((bytes, mime))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -307,8 +768,6 @@ mod tests {
         }
 
         let meta = extract_epub_metadata(&path).expect("extract epub");
-        let _ = std::fs::remove_file(&path);
-
         assert_eq!(meta.title, "Meditations on Rust");
         assert_eq!(meta.authors, "Marcus Aurelius");
         assert_eq!(meta.year, Some(2024));
@@ -318,5 +777,35 @@ mod tests {
         let cover = meta.cover.expect("cover extracted");
         assert_eq!(cover.extension, "png");
         assert_eq!(cover.bytes.len(), 8);
+
+        let manifest = load_epub_manifest(&path).expect("load epub manifest");
+        assert_eq!(manifest.spine.len(), 1);
+        assert_eq!(manifest.toc.len(), 1);
+
+        let chapter = load_epub_chapter(&path, "doc-123", 0, "http://papirust-epub.localhost")
+            .expect("load chapter");
+        assert_eq!(chapter.title, "Chapter One");
+        assert!(chapter.html.contains("Calm reading on papyrus paper"));
+
+        let (res_bytes, mime) =
+            read_epub_resource(&path, "OEBPS/images/cover.png").expect("read resource");
+        assert_eq!(mime, "image/png");
+        assert_eq!(res_bytes.len(), 8);
+
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn sanitizes_scripts_and_rewrites_relative_images() {
+        let raw = r#"<html><body><h1>Title</h1><script>alert(1)</script><p onclick="evil()">Hi</p><img src="../images/fig1.png" /></body></html>"#;
+        let out = sanitize_and_rewrite_html(
+            raw,
+            "OEBPS/text",
+            "doc-9",
+            "http://papirust-epub.localhost",
+        );
+        assert!(!out.contains("<script"));
+        assert!(!out.contains("onclick"));
+        assert!(out.contains("http://papirust-epub.localhost/doc-9/OEBPS/images/fig1.png"));
     }
 }

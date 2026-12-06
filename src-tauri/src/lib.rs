@@ -2,6 +2,7 @@ pub mod commands;
 pub mod db;
 pub mod formats;
 pub mod library;
+pub mod reader;
 
 use tauri::http::{Response, StatusCode};
 use tauri::Manager;
@@ -81,6 +82,48 @@ pub fn run() {
                     .unwrap(),
             }
         })
+        .register_uri_scheme_protocol("papirust-epub", |ctx, request| {
+            let raw_path = request.uri().path().trim_start_matches('/');
+            let Some((doc_id, entry_path)) = raw_path.split_once('/') else {
+                return Response::builder()
+                    .status(StatusCode::BAD_REQUEST)
+                    .body(Vec::new())
+                    .unwrap();
+            };
+
+            if doc_id.is_empty()
+                || entry_path.is_empty()
+                || entry_path.contains("..")
+                || entry_path.contains('\\')
+            {
+                return Response::builder()
+                    .status(StatusCode::BAD_REQUEST)
+                    .body(Vec::new())
+                    .unwrap();
+            }
+
+            let db = ctx.app_handle().state::<Database>();
+            let Ok(file_path) = reader::get_document_file_path(&db, doc_id) else {
+                return Response::builder()
+                    .status(StatusCode::NOT_FOUND)
+                    .body(Vec::new())
+                    .unwrap();
+            };
+
+            match formats::epub::read_epub_resource(&file_path, entry_path) {
+                Some((bytes, mime)) => Response::builder()
+                    .status(StatusCode::OK)
+                    .header("Content-Type", mime)
+                    .header("X-Content-Type-Options", "nosniff")
+                    .header("Cache-Control", "max-age=86400")
+                    .body(bytes)
+                    .unwrap(),
+                None => Response::builder()
+                    .status(StatusCode::NOT_FOUND)
+                    .body(Vec::new())
+                    .unwrap(),
+            }
+        })
         .setup(|app| {
             let app_data_dir = app
                 .path()
@@ -123,6 +166,14 @@ pub fn run() {
             commands::library::toggle_watched_folder,
             commands::library::scan_watched_folders,
             commands::library::lookup_and_apply_paper_metadata,
+            commands::reader::read_document_bytes,
+            commands::reader::get_epub_manifest,
+            commands::reader::get_epub_chapter,
+            commands::reader::save_reading_progress,
+            commands::reader::save_document_cover,
+            commands::reader::list_bookmarks,
+            commands::reader::create_bookmark,
+            commands::reader::delete_bookmark,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Papirust");
