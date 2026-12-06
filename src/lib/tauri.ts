@@ -1,5 +1,6 @@
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
+import { openUrl } from "@tauri-apps/plugin-opener";
 import type {
   AnalyticsDashboard,
   RecordHeartbeatInput,
@@ -419,6 +420,21 @@ export async function getDocumentSectionTimings(
   return invoke<SectionTimingItem[]>("get_document_section_timings", {
     documentId,
   });
+}
+
+export async function openExternalUrl(rawUrl: string): Promise<void> {
+  const url = rawUrl.trim();
+  if (!/^(https?:|mailto:)/i.test(url)) return;
+
+  if (isTauriRuntime()) {
+    try {
+      await openUrl(url);
+      return;
+    } catch {
+      // Fallback to window.open if opener fails.
+    }
+  }
+  window.open(url, "_blank", "noopener,noreferrer");
 }
 
 export interface SearchResultItem {

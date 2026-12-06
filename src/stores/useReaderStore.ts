@@ -31,6 +31,7 @@ export interface DocumentReaderSession {
     page?: number;
     spineIndex?: number;
     scrollRatio?: number;
+    anchor?: string;
     nonce: number;
   } | null;
   pinnedPage: number | null;
@@ -92,7 +93,7 @@ interface ReaderState {
   navigateHistory: (docId: string, delta: -1 | 1) => void;
   requestJump: (
     docId: string,
-    target: { page?: number; spineIndex?: number; scrollRatio?: number },
+    target: { page?: number; spineIndex?: number; scrollRatio?: number; anchor?: string },
   ) => void;
   setPinnedPage: (docId: string, page: number | null) => void;
 }

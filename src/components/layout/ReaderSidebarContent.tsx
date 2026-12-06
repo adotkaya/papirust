@@ -121,7 +121,14 @@ export function ReaderSidebarContent({
     if (format === "pdf" && typeof item.page === "number") {
       requestJump(docId, { page: item.page });
     } else if (format === "epub" && typeof item.spineIndex === "number") {
-      requestJump(docId, { spineIndex: item.spineIndex, scrollRatio: 0 });
+      const hashIdx = item.href?.indexOf("#") ?? -1;
+      const anchor =
+        hashIdx >= 0 && item.href ? item.href.slice(hashIdx + 1) : undefined;
+      requestJump(docId, {
+        spineIndex: item.spineIndex,
+        scrollRatio: 0,
+        anchor: anchor || undefined,
+      });
     }
   };
 

@@ -14,6 +14,7 @@ import {
 import {
   getEpubChapter,
   getEpubManifest,
+  openExternalUrl,
   saveReadingProgress,
 } from "../../../lib/tauri";
 import {
@@ -58,6 +59,34 @@ function mapTocToOutline(items: EpubTocItem[], prefix = "toc"): OutlineItem[] {
     href: item.href,
     children: mapTocToOutline(item.children, `${prefix}-${idx}`),
   }));
+}
+
+function resolveRelativeZipPath(currentHref: string, targetHref: string): string {
+  const cleanTarget = targetHref.split("#")[0].split("?")[0].trim();
+  let decoded = cleanTarget;
+  try {
+    decoded = decodeURIComponent(cleanTarget);
+  } catch {
+    decoded = cleanTarget;
+  }
+  const baseParts = currentHref.includes("/")
+    ? currentHref.split("/").slice(0, -1)
+    : [];
+  const stack: string[] = [];
+  if (!decoded.startsWith("/")) {
+    for (const p of baseParts) {
+      if (p) stack.push(p);
+    }
+  }
+  for (const seg of decoded.split("/")) {
+    if (!seg || seg === ".") continue;
+    if (seg === "..") {
+      stack.pop();
+    } else {
+      stack.push(seg);
+    }
+  }
+  return stack.join("/");
 }
 
 function getEpubSurfaceColors(
@@ -126,6 +155,7 @@ export function EpubReader({ doc, isActive = true }: EpubReaderProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const articleRef = useRef<HTMLElement>(null);
   const pendingScrollRatioRef = useRef<number | null>(null);
+  const pendingAnchorRef = useRef<string | null>(null);
   const progressTimerRef = useRef<number | null>(null);
   const handledJumpNonceRef = useRef<number | null>(null);
 
@@ -248,6 +278,25 @@ export function EpubReader({ doc, isActive = true }: EpubReaderProps) {
     };
   }, [doc.id, initSession, loadBookmarks, setOutline]);
 
+  const scrollToAnchor = useCallback((rawAnchor: string): boolean => {
+    const container = articleRef.current;
+    if (!container || !rawAnchor) return false;
+    let id = rawAnchor;
+    try {
+      id = decodeURIComponent(rawAnchor);
+    } catch {
+      id = rawAnchor;
+    }
+    if (!id) return false;
+    const escaped = CSS.escape(id);
+    const dest =
+      container.querySelector(`[id="${escaped}"]`) ??
+      container.querySelector(`a[name="${escaped}"]`);
+    if (!dest) return false;
+    dest.scrollIntoView({ behavior: "smooth", block: "start" });
+    return true;
+  }, []);
+
   // Load current chapter HTML whenever spineIndex changes.
   useEffect(() => {
     if (!manifest || manifest.spine.length === 0) return;
@@ -259,6 +308,12 @@ export function EpubReader({ doc, isActive = true }: EpubReaderProps) {
         if (cancelled) return;
         setChapter(ch);
         requestAnimationFrame(() => {
+          const anchor = pendingAnchorRef.current;
+          pendingAnchorRef.current = null;
+          if (anchor && scrollToAnchor(anchor)) {
+            pendingScrollRatioRef.current = null;
+            return;
+          }
           const el = scrollRef.current;
           if (!el) return;
           const targetRatio = pendingScrollRatioRef.current ?? 0;
@@ -277,23 +332,33 @@ export function EpubReader({ doc, isActive = true }: EpubReaderProps) {
     return () => {
       cancelled = true;
     };
-  }, [currentSpineIndex, doc.id, manifest]);
+  }, [currentSpineIndex, doc.id, manifest, scrollToAnchor]);
 
   const goToChapter = useCallback(
-    (targetSpine: number, scrollRatio = 0, recordHistory = false) => {
+    (
+      targetSpine: number,
+      scrollRatio = 0,
+      recordHistory = false,
+      anchor?: string,
+    ) => {
       if (totalChapters <= 0) return;
       const clamped = Math.min(totalChapters - 1, Math.max(0, targetSpine));
-      if (recordHistory && clamped !== currentSpineIndex) {
+      if (recordHistory && (clamped !== currentSpineIndex || Boolean(anchor))) {
         pushJumpHistory(doc.id, {
           spineIndex: currentSpineIndex,
           scrollRatio: getScrollRatio(),
           label: `Chapter ${currentSpineIndex + 1}`,
         });
       }
+      if (clamped === currentSpineIndex && anchor) {
+        scrollToAnchor(anchor);
+        return;
+      }
+      pendingAnchorRef.current = anchor ?? null;
       pendingScrollRatioRef.current = scrollRatio;
       persistProgress(clamped, scrollRatio, totalChapters);
     },
-    [currentSpineIndex, doc.id, persistProgress, pushJumpHistory, totalChapters],
+    [currentSpineIndex, doc.id, persistProgress, pushJumpHistory, scrollToAnchor, totalChapters],
   );
 
   // Handle jumps from Outline / Bookmarks / History.
@@ -302,7 +367,7 @@ export function EpubReader({ doc, isActive = true }: EpubReaderProps) {
     if (!jump || typeof jump.spineIndex !== "number") return;
     if (handledJumpNonceRef.current === jump.nonce) return;
     handledJumpNonceRef.current = jump.nonce;
-    goToChapter(jump.spineIndex, jump.scrollRatio ?? 0, false);
+    goToChapter(jump.spineIndex, jump.scrollRatio ?? 0, false, jump.anchor);
   }, [goToChapter, session?.pendingJump]);
 
   // Reader keyboard shortcuts: search, font zoom, and chapter skipping.
@@ -544,30 +609,67 @@ export function EpubReader({ doc, isActive = true }: EpubReaderProps) {
 
     const anchor = target?.closest("a");
     if (!anchor) return;
-    const href = anchor.getAttribute("href");
+    const href = (anchor.getAttribute("href") ?? "").trim();
     if (!href) return;
 
-    if (href.startsWith("http://") || href.startsWith("https://")) {
+    e.preventDefault();
+
+    if (/^(https?:|mailto:)/i.test(href)) {
+      void openExternalUrl(href);
       return;
     }
-    e.preventDefault();
 
     if (href.startsWith("#")) {
       const id = href.slice(1);
-      const dest = articleRef.current?.querySelector(`[id="${CSS.escape(id)}"]`);
-      dest?.scrollIntoView({ behavior: "smooth" });
+      if (id) {
+        pushJumpHistory(doc.id, {
+          spineIndex: currentSpineIndex,
+          scrollRatio: getScrollRatio(),
+          label: `Chapter ${currentSpineIndex + 1}`,
+        });
+        scrollToAnchor(id);
+      }
+      return;
+    }
+
+    const hashIdx = href.indexOf("#");
+    const rawPath = hashIdx >= 0 ? href.slice(0, hashIdx) : href;
+    const rawFragment = hashIdx >= 0 ? href.slice(hashIdx + 1) : "";
+
+    if (!rawPath && rawFragment) {
+      pushJumpHistory(doc.id, {
+        spineIndex: currentSpineIndex,
+        scrollRatio: getScrollRatio(),
+        label: `Chapter ${currentSpineIndex + 1}`,
+      });
+      scrollToAnchor(rawFragment);
       return;
     }
 
     if (manifest) {
-      const [filePart] = href.split("#");
-      const baseName = filePart.split("/").pop() ?? filePart;
-      const found = manifest.spine.find(
-        (s) => s.href.endsWith(filePart) || s.href.endsWith(baseName),
-      );
+      const currentHref = manifest.spine[currentSpineIndex]?.href ?? "";
+      const resolved = resolveRelativeZipPath(currentHref, rawPath);
+      const baseName = resolved.split("/").pop() ?? resolved;
+      const found =
+        manifest.spine.find((s) => s.href === resolved) ??
+        manifest.spine.find((s) => {
+          try {
+            return decodeURIComponent(s.href) === resolved;
+          } catch {
+            return false;
+          }
+        }) ??
+        manifest.spine.find((s) => s.href.endsWith(`/${resolved}`)) ??
+        manifest.spine.find((s) => (s.href.split("/").pop() ?? s.href) === baseName);
+
       if (found) {
-        goToChapter(found.index, 0, true);
+        goToChapter(found.index, 0, true, rawFragment || undefined);
+        return;
       }
+    }
+
+    if (rawFragment) {
+      scrollToAnchor(rawFragment);
     }
   };
 

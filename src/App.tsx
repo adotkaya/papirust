@@ -16,6 +16,7 @@ import { useKeyboardShortcuts } from "./hooks/useKeyboardShortcuts";
 import { useLibraryEvents } from "./hooks/useLibraryEvents";
 import { usePdfCoverQueue } from "./hooks/usePdfCoverQueue";
 import { useReadingTimer } from "./hooks/useReadingTimer";
+import { openExternalUrl } from "./lib/tauri";
 import { useLibraryStore } from "./stores/useLibraryStore";
 import { useReaderStore } from "./stores/useReaderStore";
 import { useWorkspaceStore } from "./stores/useWorkspaceStore";
@@ -50,6 +51,23 @@ export default function App() {
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
   }, [theme]);
+
+  // Prevent any external http(s)/mailto link anywhere in the app from hijacking the Tauri webview.
+  useEffect(() => {
+    const handleCaptureClick = (e: MouseEvent) => {
+      const target = e.target as HTMLElement | null;
+      const anchor = target?.closest("a[href]");
+      if (!anchor) return;
+      const href = (anchor.getAttribute("href") ?? "").trim();
+      if (/^(https?:|mailto:)/i.test(href)) {
+        e.preventDefault();
+        e.stopPropagation();
+        void openExternalUrl(href);
+      }
+    };
+    document.addEventListener("click", handleCaptureClick, true);
+    return () => document.removeEventListener("click", handleCaptureClick, true);
+  }, []);
 
   useEffect(() => {
     if (!toast) return;
