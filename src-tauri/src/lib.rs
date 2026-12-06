@@ -1,3 +1,4 @@
+pub mod analytics;
 pub mod annotations;
 pub mod commands;
 pub mod db;
@@ -183,6 +184,9 @@ pub fn run() {
             commands::annotations::save_document_note,
             commands::annotations::export_document_markdown,
             commands::annotations::save_markdown_export,
+            commands::analytics::record_reading_heartbeat,
+            commands::analytics::get_analytics_dashboard,
+            commands::analytics::get_document_section_timings,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Papirust");
