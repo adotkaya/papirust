@@ -3,12 +3,15 @@ import type { PDFDocumentProxy, PDFPageProxy, PageViewport, RenderTask } from "p
 import { pdfjsLib } from "../../../lib/pdfWorker";
 import {
   computeCanvasCrop,
+  generateThumbnailFromCanvas,
   getCachedPdfPage,
+  getCachedPdfThumbnail,
   makePdfPageCacheKey,
   PDF_PRIORITY_CURRENT,
   PdfQueueCancelledError,
   pdfRenderQueue,
   setCachedPdfPage,
+  setCachedPdfThumbnail,
   type CropBox,
 } from "../../../lib/pdfRenderQueue";
 import {
@@ -91,6 +94,16 @@ export function PdfPageCanvas({
     currX: number;
     currY: number;
   } | null>(null);
+  const priorityRef = useRef(priority);
+  priorityRef.current = priority;
+  const queueHandleRef = useRef<{
+    cancel: () => void;
+    reprioritize: (nextPriority: number) => void;
+  } | null>(null);
+
+  useEffect(() => {
+    queueHandleRef.current?.reprioritize(priority);
+  }, [priority]);
 
   useEffect(() => {
     let cancelled = false;
@@ -154,7 +167,7 @@ export function PdfPageCanvas({
           page: PDFPageProxy;
           viewport: PageViewport;
         } | null>({
-          priority,
+          priority: priorityRef.current,
           run: async (signal) => {
             if (signal.aborted || cancelled) return null;
             const page = await pdf.getPage(pageNumber);
@@ -207,6 +220,12 @@ export function PdfPageCanvas({
               cssHeight,
               cropBox: nextCrop,
             });
+            if (!getCachedPdfThumbnail(docId, pageNumber)) {
+              const thumbUrl = generateThumbnailFromCanvas(offscreen);
+              if (thumbUrl) {
+                setCachedPdfThumbnail(docId, pageNumber, thumbUrl);
+              }
+            }
             blitCanvas(offscreen, cssWidth, cssHeight);
             setCropBox(nextCrop);
 
@@ -214,8 +233,12 @@ export function PdfPageCanvas({
           },
         });
         queueHandle = handle;
+        queueHandleRef.current = handle;
 
         const result = await handle.promise;
+        if (queueHandleRef.current === handle) {
+          queueHandleRef.current = null;
+        }
         if (!result || cancelled) return;
         pageToCleanup = result.page;
         await renderTextLayer(result.page, result.viewport);
@@ -232,6 +255,9 @@ export function PdfPageCanvas({
           return;
         }
       } finally {
+        if (queueHandleRef.current === queueHandle) {
+          queueHandleRef.current = null;
+        }
         pageToCleanup?.cleanup();
       }
     };
@@ -241,10 +267,13 @@ export function PdfPageCanvas({
     return () => {
       cancelled = true;
       queueHandle?.cancel();
+      if (queueHandleRef.current === queueHandle) {
+        queueHandleRef.current = null;
+      }
       renderTask?.cancel();
       textLayerInstance?.cancel();
     };
-  }, [docId, marginCrop, pageNumber, pdf, priority, scale]);
+  }, [docId, marginCrop, pageNumber, pdf, scale]);
 
   const filter = getSurfaceFilter(surface, appTheme);
 

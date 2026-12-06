@@ -22,8 +22,11 @@ import {
 import { openPdfDocument, pdfDocRegistry, pdfjsLib } from "../../../lib/pdfWorker";
 import {
   clearDocPdfPageCache,
+  clearDocPdfThumbnails,
   computeCanvasCrop,
+  generateThumbnailFromCanvas,
   getCachedPdfPage,
+  getCachedPdfThumbnail,
   makePdfPageCacheKey,
   PDF_PRIORITY_BACKGROUND,
   PDF_PRIORITY_CURRENT,
@@ -31,6 +34,7 @@ import {
   PDF_PRIORITY_PREV,
   pdfRenderQueue,
   setCachedPdfPage,
+  setCachedPdfThumbnail,
 } from "../../../lib/pdfRenderQueue";
 import {
   readDocumentBytes,
@@ -334,6 +338,7 @@ export function PdfReader({ doc }: PdfReaderProps) {
       cancelled = true;
       coverQueueHandle?.cancel();
       clearDocPdfPageCache(doc.id);
+      clearDocPdfThumbnails(doc.id);
       pdfDocRegistry.delete(doc.id);
       if (loadingTask) {
         void loadingTask.destroy();
@@ -430,6 +435,12 @@ export function PdfReader({ doc }: PdfReaderProps) {
               cssHeight: Math.floor(viewport.height),
               cropBox,
             });
+            if (!getCachedPdfThumbnail(doc.id, targetPage)) {
+              const thumb = generateThumbnailFromCanvas(offscreen);
+              if (thumb) {
+                setCachedPdfThumbnail(doc.id, targetPage, thumb);
+              }
+            }
           } finally {
             page.cleanup();
           }
@@ -1094,11 +1105,11 @@ export function PdfReader({ doc }: PdfReaderProps) {
         ) : pdf ? (
           <div className="flex flex-col items-center gap-5">
             {visiblePages.map((p) => {
-              const nearViewport = Math.abs(p - currentPage) <= 1;
+              const nearViewport = p >= currentPage - 1 && p <= currentPage + 2;
               const priority =
                 p === currentPage
                   ? PDF_PRIORITY_CURRENT
-                  : p > currentPage
+                  : p === currentPage + 1
                     ? PDF_PRIORITY_NEXT
                     : PDF_PRIORITY_PREV;
               return (

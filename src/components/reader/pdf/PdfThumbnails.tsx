@@ -3,13 +3,17 @@ import type { PDFDocumentProxy, PDFPageProxy, RenderTask } from "pdfjs-dist";
 import { Pin } from "lucide-react";
 import { pdfDocRegistry } from "../../../lib/pdfWorker";
 import {
+  getCachedPdfThumbnail,
   PDF_PRIORITY_BACKGROUND,
   PdfQueueCancelledError,
   pdfRenderQueue,
+  setCachedPdfThumbnail,
+  subscribePdfThumbnail,
 } from "../../../lib/pdfRenderQueue";
 import { useReaderStore } from "../../../stores/useReaderStore";
 
 function ThumbnailItem({
+  docId,
   pdf,
   pageNumber,
   active,
@@ -17,6 +21,7 @@ function ThumbnailItem({
   onSelect,
   onPin,
 }: {
+  docId: string;
   pdf: PDFDocumentProxy;
   pageNumber: number;
   active: boolean;
@@ -25,14 +30,18 @@ function ThumbnailItem({
   onPin: () => void;
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
-  const canvasRef = useRef<HTMLCanvasElement>(null);
-  const renderedRef = useRef(false);
+  const [thumbSrc, setThumbSrc] = useState<string | null>(
+    () => getCachedPdfThumbnail(docId, pageNumber) ?? null,
+  );
   const [inView, setInView] = useState(false);
   const [retryNonce, setRetryNonce] = useState(0);
 
   useEffect(() => {
-    renderedRef.current = false;
-  }, [pageNumber, pdf]);
+    setThumbSrc(getCachedPdfThumbnail(docId, pageNumber) ?? null);
+    return subscribePdfThumbnail(docId, pageNumber, (url) => {
+      setThumbSrc(url);
+    });
+  }, [docId, pageNumber]);
 
   useEffect(() => {
     const el = containerRef.current;
@@ -49,7 +58,7 @@ function ThumbnailItem({
   }, []);
 
   useEffect(() => {
-    if (!inView || renderedRef.current) return;
+    if (!inView || thumbSrc) return;
     let cancelled = false;
     let retryTimer: number | null = null;
     let task: RenderTask | null = null;
@@ -58,7 +67,9 @@ function ThumbnailItem({
       priority: PDF_PRIORITY_BACKGROUND,
       preemptible: true,
       run: async (signal) => {
-        if (cancelled || signal.aborted || renderedRef.current) return;
+        if (cancelled || signal.aborted || getCachedPdfThumbnail(docId, pageNumber)) {
+          return;
+        }
         let page: PDFPageProxy | null = null;
         try {
           page = await pdf.getPage(pageNumber);
@@ -69,14 +80,13 @@ function ThumbnailItem({
           const scale = targetWidth / baseViewport.width;
           const viewport = page.getViewport({ scale });
 
-          const canvas = canvasRef.current;
-          if (!canvas) return;
-          const ctx = canvas.getContext("2d");
+          const offscreen = document.createElement("canvas");
+          offscreen.width = Math.floor(viewport.width);
+          offscreen.height = Math.floor(viewport.height);
+          const ctx = offscreen.getContext("2d");
           if (!ctx) return;
 
-          canvas.width = Math.floor(viewport.width);
-          canvas.height = Math.floor(viewport.height);
-          task = page.render({ canvas, canvasContext: ctx, viewport });
+          task = page.render({ canvas: offscreen, canvasContext: ctx, viewport });
           const onAbort = () => task?.cancel();
           signal.addEventListener("abort", onAbort, { once: true });
           try {
@@ -86,8 +96,11 @@ function ThumbnailItem({
           }
 
           if (!cancelled && !signal.aborted) {
-            renderedRef.current = true;
+            const dataUrl = offscreen.toDataURL("image/jpeg", 0.72);
+            setCachedPdfThumbnail(docId, pageNumber, dataUrl);
           }
+          offscreen.width = 0;
+          offscreen.height = 0;
         } finally {
           page?.cleanup();
         }
@@ -95,7 +108,7 @@ function ThumbnailItem({
     });
 
     void handle.promise.catch((err) => {
-      if (cancelled || renderedRef.current) return;
+      if (cancelled || getCachedPdfThumbnail(docId, pageNumber)) return;
       if (
         err instanceof PdfQueueCancelledError ||
         (err &&
@@ -105,7 +118,7 @@ function ThumbnailItem({
       ) {
         // Preempted while still in view: re-queue after current page finishes.
         retryTimer = window.setTimeout(() => {
-          if (!cancelled && !renderedRef.current) {
+          if (!cancelled && !getCachedPdfThumbnail(docId, pageNumber)) {
             setRetryNonce((n) => n + 1);
           }
         }, 120);
@@ -120,7 +133,7 @@ function ThumbnailItem({
       handle.cancel();
       task?.cancel();
     };
-  }, [inView, pageNumber, pdf, retryNonce]);
+  }, [docId, inView, pageNumber, pdf, retryNonce, thumbSrc]);
 
   return (
     <div
@@ -148,10 +161,15 @@ function ThumbnailItem({
         <Pin className="h-3 w-3" />
       </button>
 
-      <canvas
-        ref={canvasRef}
-        className="min-h-[160px] w-[148px] rounded-2xs bg-white shadow-xs"
-      />
+      {thumbSrc ? (
+        <img
+          src={thumbSrc}
+          alt={`Page ${pageNumber}`}
+          className="w-[148px] rounded-2xs bg-white shadow-xs"
+        />
+      ) : (
+        <div className="h-[190px] w-[148px] rounded-2xs bg-[var(--bg-surface)]/80 shadow-xs" />
+      )}
       <span className="mt-1.5 font-mono-metrics text-[11px] text-[var(--text-secondary)]">
         {pageNumber}
       </span>
@@ -183,6 +201,7 @@ export function PdfThumbnails({ docId }: { docId: string }) {
       {Array.from({ length: totalPages }, (_, i) => i + 1).map((pageNum) => (
         <ThumbnailItem
           key={pageNum}
+          docId={docId}
           pdf={pdf}
           pageNumber={pageNum}
           active={currentPage === pageNum}

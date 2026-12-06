@@ -17,8 +17,92 @@ export interface CachedRenderedPage {
   cropBox: CropBox | null;
 }
 
-const MAX_CACHED_PAGES = 4;
+const MAX_CACHED_PAGES = 10;
 const pageCache = new Map<string, CachedRenderedPage>();
+const thumbnailCache = new Map<string, string>();
+const thumbnailListeners = new Map<string, Set<(dataUrl: string) => void>>();
+
+function makeThumbnailKey(docId: string, pageNumber: number): string {
+  return `${docId}:${pageNumber}`;
+}
+
+export function getCachedPdfThumbnail(
+  docId: string,
+  pageNumber: number,
+): string | undefined {
+  return thumbnailCache.get(makeThumbnailKey(docId, pageNumber));
+}
+
+export function setCachedPdfThumbnail(
+  docId: string,
+  pageNumber: number,
+  dataUrl: string,
+): void {
+  const key = makeThumbnailKey(docId, pageNumber);
+  thumbnailCache.set(key, dataUrl);
+  const listeners = thumbnailListeners.get(key);
+  if (listeners) {
+    for (const cb of listeners) {
+      cb(dataUrl);
+    }
+  }
+}
+
+export function subscribePdfThumbnail(
+  docId: string,
+  pageNumber: number,
+  cb: (dataUrl: string) => void,
+): () => void {
+  const key = makeThumbnailKey(docId, pageNumber);
+  let set = thumbnailListeners.get(key);
+  if (!set) {
+    set = new Set();
+    thumbnailListeners.set(key, set);
+  }
+  set.add(cb);
+  return () => {
+    const current = thumbnailListeners.get(key);
+    if (!current) return;
+    current.delete(cb);
+    if (current.size === 0) {
+      thumbnailListeners.delete(key);
+    }
+  };
+}
+
+export function generateThumbnailFromCanvas(
+  sourceCanvas: HTMLCanvasElement,
+  targetWidth = 148,
+): string | null {
+  if (sourceCanvas.width <= 0 || sourceCanvas.height <= 0) return null;
+  const thumbCanvas = document.createElement("canvas");
+  thumbCanvas.width = targetWidth;
+  thumbCanvas.height = Math.max(
+    1,
+    Math.round((sourceCanvas.height / sourceCanvas.width) * targetWidth),
+  );
+  const ctx = thumbCanvas.getContext("2d");
+  if (!ctx) return null;
+  ctx.drawImage(sourceCanvas, 0, 0, thumbCanvas.width, thumbCanvas.height);
+  const dataUrl = thumbCanvas.toDataURL("image/jpeg", 0.72);
+  thumbCanvas.width = 0;
+  thumbCanvas.height = 0;
+  return dataUrl;
+}
+
+export function clearDocPdfThumbnails(docId: string): void {
+  const prefix = `${docId}:`;
+  for (const key of thumbnailCache.keys()) {
+    if (key.startsWith(prefix)) {
+      thumbnailCache.delete(key);
+    }
+  }
+  for (const key of thumbnailListeners.keys()) {
+    if (key.startsWith(prefix)) {
+      thumbnailListeners.delete(key);
+    }
+  }
+}
 
 export function makePdfPageCacheKey(
   docId: string,
@@ -153,7 +237,11 @@ class PdfRenderQueue {
     priority: number;
     run: (signal: AbortSignal) => Promise<T>;
     preemptible?: boolean;
-  }): { promise: Promise<T>; cancel: () => void } {
+  }): {
+    promise: Promise<T>;
+    cancel: () => void;
+    reprioritize: (nextPriority: number) => void;
+  } {
     const controller = new AbortController();
     let taskRef: QueuedTask<T> | null = null;
 
@@ -170,9 +258,9 @@ class PdfRenderQueue {
       taskRef = task;
       this.queue.push(task as QueuedTask<unknown>);
 
-      // Preempt active background work immediately when current-page work arrives.
+      // Preempt active background work immediately when any reader-page work arrives.
       if (
-        options.priority === PDF_PRIORITY_CURRENT &&
+        options.priority < PDF_PRIORITY_BACKGROUND &&
         this.active &&
         this.active.preemptible &&
         !this.active.controller.signal.aborted
@@ -204,7 +292,27 @@ class PdfRenderQueue {
       }
     };
 
-    return { promise, cancel };
+    const reprioritize = (nextPriority: number) => {
+      if (!taskRef) return;
+      const idx = this.queue.indexOf(taskRef as QueuedTask<unknown>);
+      if (idx === -1) return;
+      taskRef.priority = nextPriority;
+      if (
+        nextPriority < PDF_PRIORITY_BACKGROUND &&
+        this.active &&
+        this.active.preemptible &&
+        !this.active.controller.signal.aborted
+      ) {
+        this.active.controller.abort();
+      }
+      if (nextPriority < PDF_PRIORITY_BACKGROUND && this.idleTimer !== null) {
+        window.clearTimeout(this.idleTimer);
+        this.idleTimer = null;
+      }
+      this.pump();
+    };
+
+    return { promise, cancel, reprioritize };
   }
 
   private pickNext(): QueuedTask<unknown> | null {
@@ -234,7 +342,7 @@ class PdfRenderQueue {
       this.idleTimer = window.setTimeout(() => {
         this.idleTimer = null;
         this.startNext();
-      }, 35);
+      }, 250);
       return;
     }
 

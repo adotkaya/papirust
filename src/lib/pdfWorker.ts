@@ -16,6 +16,7 @@ export function openPdfDocument(data: Uint8Array) {
     standardFontDataUrl: `${origin}/pdfjs/standard_fonts/`,
     useWasm: true,
     enableHWA: true,
+    canvasMaxAreaInBytes: 12 * 1024 * 1024,
   });
 }
 
