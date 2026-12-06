@@ -1,3 +1,4 @@
+pub mod annotations;
 pub mod commands;
 pub mod db;
 pub mod formats;
@@ -174,6 +175,14 @@ pub fn run() {
             commands::reader::list_bookmarks,
             commands::reader::create_bookmark,
             commands::reader::delete_bookmark,
+            commands::annotations::list_highlights,
+            commands::annotations::create_highlight,
+            commands::annotations::update_highlight,
+            commands::annotations::delete_highlight,
+            commands::annotations::get_document_note,
+            commands::annotations::save_document_note,
+            commands::annotations::export_document_markdown,
+            commands::annotations::save_markdown_export,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Papirust");
