@@ -125,6 +125,7 @@ export function PdfReader({ doc }: PdfReaderProps) {
   const restoredRef = useRef(false);
   const currentPageRef = useRef(1);
   const handledJumpNonceRef = useRef<number | null>(null);
+  const programmaticScrollUntilRef = useRef(0);
 
   const initialPage = useMemo(() => {
     if (!doc.lastLocation) return 1;
@@ -158,10 +159,13 @@ export function PdfReader({ doc }: PdfReaderProps) {
     if (!el) return;
     const ro = new ResizeObserver((entries) => {
       for (const entry of entries) {
-        setContainerSize({
-          width: entry.contentRect.width,
-          height: entry.contentRect.height,
-        });
+        const w = Math.round(entry.contentRect.width);
+        const h = Math.round(entry.contentRect.height);
+        setContainerSize((prev) =>
+          Math.abs(w - prev.width) > 16 || Math.abs(h - prev.height) > 16
+            ? { width: w, height: h }
+            : prev,
+        );
       }
     });
     ro.observe(el);
@@ -270,21 +274,21 @@ export function PdfReader({ doc }: PdfReaderProps) {
   }, [doc.id, initSession, loadBookmarks, setOutline]);
 
   const effectiveScale = useMemo(() => {
+    let raw = pdfScale;
     if (pdfZoomMode === "fit-width") {
       const availWidth = Math.max(280, containerSize.width - 72);
       const divisor = pdfViewMode === "two-page" ? basePageSize.width * 2 + 20 : basePageSize.width;
-      return Math.min(2.6, Math.max(0.45, availWidth / divisor));
-    }
-    if (pdfZoomMode === "fit-page") {
+      raw = Math.min(2.6, Math.max(0.45, availWidth / divisor));
+    } else if (pdfZoomMode === "fit-page") {
       const availWidth = Math.max(280, containerSize.width - 72);
       const availHeight = Math.max(280, containerSize.height - 56);
       const divisor = pdfViewMode === "two-page" ? basePageSize.width * 2 + 20 : basePageSize.width;
-      return Math.min(
+      raw = Math.min(
         2.6,
         Math.max(0.45, Math.min(availWidth / divisor, availHeight / basePageSize.height)),
       );
     }
-    return pdfScale;
+    return Math.round(raw * 100) / 100;
   }, [basePageSize, containerSize, pdfScale, pdfViewMode, pdfZoomMode]);
 
   const persistProgress = useCallback(
@@ -296,13 +300,13 @@ export function PdfReader({ doc }: PdfReaderProps) {
         window.clearTimeout(progressTimerRef.current);
       }
       progressTimerRef.current = window.setTimeout(() => {
-        void saveReadingProgress(
-          doc.id,
-          pct,
-          JSON.stringify({ page }),
-          numPages,
-        ).then(() => {
-          void useLibraryStore.getState().refreshDocuments();
+        const lastLocation = JSON.stringify({ page });
+        void saveReadingProgress(doc.id, pct, lastLocation, numPages).then(() => {
+          useLibraryStore.getState().patchDocumentLocal(doc.id, {
+            progressPct: pct,
+            lastLocation,
+            pageCount: numPages,
+          });
         });
       }, 600);
     },
@@ -355,6 +359,7 @@ export function PdfReader({ doc }: PdfReaderProps) {
 
     const observer = new IntersectionObserver(
       (entries) => {
+        if (Date.now() < programmaticScrollUntilRef.current) return;
         let bestPage: number | null = null;
         let bestRatio = 0;
         for (const entry of entries) {
@@ -780,7 +785,7 @@ export function PdfReader({ doc }: PdfReaderProps) {
       {/* Main PDF Viewport */}
       <div
         ref={viewportRef}
-        className="flex flex-1 flex-col items-center overflow-auto bg-[var(--bg-canvas)] px-6 py-6"
+        className="flex flex-1 flex-col items-center overflow-x-auto overflow-y-scroll bg-[var(--bg-canvas)] px-6 py-6"
       >
         {loading ? (
           <div className="my-auto flex flex-col items-center gap-2 text-xs text-[var(--text-muted)]">
@@ -792,7 +797,7 @@ export function PdfReader({ doc }: PdfReaderProps) {
             {error}
           </div>
         ) : pdf && pdfViewMode === "two-page" ? (
-          <div className="my-auto flex items-start justify-center gap-5">
+          <div className="flex items-start justify-center gap-5 py-2">
             {visiblePages.map((p) => (
               <PdfPageCanvas
                 key={p}
@@ -806,7 +811,7 @@ export function PdfReader({ doc }: PdfReaderProps) {
             ))}
           </div>
         ) : pdf && pdfViewMode === "single" ? (
-          <div className="my-auto flex justify-center">
+          <div className="flex justify-center py-2">
             <PdfPageCanvas
               pdf={pdf}
               pageNumber={currentPage}
@@ -819,7 +824,7 @@ export function PdfReader({ doc }: PdfReaderProps) {
         ) : pdf ? (
           <div className="flex flex-col items-center gap-5">
             {visiblePages.map((p) => {
-              const nearViewport = Math.abs(p - currentPage) <= 5;
+              const nearViewport = Math.abs(p - currentPage) <= 2;
               return (
                 <div
                   key={p}

@@ -153,13 +153,12 @@ export function EpubReader({ doc }: EpubReaderProps) {
         window.clearTimeout(progressTimerRef.current);
       }
       progressTimerRef.current = window.setTimeout(() => {
-        void saveReadingProgress(
-          doc.id,
-          pct,
-          JSON.stringify({ spineIndex: spineIdx, scrollRatio }),
-          chapCount,
-        ).then(() => {
-          void useLibraryStore.getState().refreshDocuments();
+        const lastLocation = JSON.stringify({ spineIndex: spineIdx, scrollRatio });
+        void saveReadingProgress(doc.id, pct, lastLocation, chapCount).then(() => {
+          useLibraryStore.getState().patchDocumentLocal(doc.id, {
+            progressPct: pct,
+            lastLocation,
+          });
         });
       }, 600);
     },

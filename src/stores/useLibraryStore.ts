@@ -69,6 +69,7 @@ interface LibraryState {
   toggleWatchedFolder: (id: string, enabled: boolean) => Promise<void>;
   scanWatchedFolders: () => Promise<void>;
   updateDocument: (id: string, patch: DocumentPatch) => Promise<DocumentItem | null>;
+  patchDocumentLocal: (id: string, patch: Partial<DocumentItem>) => void;
   deleteDocument: (id: string) => Promise<void>;
   lookupPaperMetadata: (
     id: string,
@@ -206,6 +207,12 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
     const updated = await updateDocument(id, patch);
     await get().refreshDocuments();
     return updated;
+  },
+
+  patchDocumentLocal: (id, patch) => {
+    set((state) => ({
+      documents: state.documents.map((d) => (d.id === id ? { ...d, ...patch } : d)),
+    }));
   },
 
   deleteDocument: async (id) => {

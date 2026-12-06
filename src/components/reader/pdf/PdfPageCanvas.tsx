@@ -118,7 +118,7 @@ export function PdfPageCanvas({
         if (cancelled) return;
 
         const viewport = page.getViewport({ scale });
-        const dpr = window.devicePixelRatio || 1;
+        const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
         setSize({
           width: Math.floor(viewport.width),
           height: Math.floor(viewport.height),
@@ -213,11 +213,10 @@ export function PdfPageCanvas({
           width: `${size.width}px`,
           height: `${size.height}px`,
           transform: `translate(${Math.round(offsetX)}px, ${Math.round(offsetY)}px)`,
-          filter,
         }}
         className="relative"
       >
-        <canvas ref={canvasRef} className="block" />
+        <canvas ref={canvasRef} style={{ filter }} className="block" />
         <div ref={textLayerRef} className="pdf-text-layer" />
       </div>
     </div>
