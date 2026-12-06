@@ -1,17 +1,39 @@
-# Dependencies & build outputs
+# Dependencies & frontend build outputs
 node_modules/
 dist/
 .vite/
+*.tsbuildinfo
 
-# Rust / Tauri
+# Rust & Tauri generated files
 src-tauri/target/
+src-tauri/gen/schemas/
 
-# Local databases
+# Local SQLite databases
 *.db
 *.db-wal
 *.db-shm
+*.sqlite
+*.sqlite3*
 
-# OS & environment
-.DS_Store
+# Secrets, environment & signing keys
 .env
-.env.local
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.keystore
+*.jks
+*.cert
+
+# Logs, temp files, editors & OS artifacts
+*.log
+npm-debug.log*
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.swp
+*.swo
+tmp/
+*.tmp
