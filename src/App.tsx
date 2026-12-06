@@ -9,9 +9,11 @@ import { SidebarLeft } from "./components/layout/SidebarLeft";
 import { TabBar } from "./components/layout/TabBar";
 import { DocumentInspectorModal } from "./components/library/DocumentInspectorModal";
 import { LibraryView } from "./components/library/LibraryView";
+import { DocumentReader } from "./components/reader/DocumentReader";
 import { useKeyboardShortcuts } from "./hooks/useKeyboardShortcuts";
 import { useLibraryEvents } from "./hooks/useLibraryEvents";
 import { useLibraryStore } from "./stores/useLibraryStore";
+import { useReaderStore } from "./stores/useReaderStore";
 import { useWorkspaceStore } from "./stores/useWorkspaceStore";
 
 export default function App() {
@@ -35,6 +37,7 @@ export default function App() {
 
   useEffect(() => {
     void hydrateSettings();
+    void useReaderStore.getState().hydrateReaderPrefs();
     void loadAll();
   }, [hydrateSettings, loadAll]);
 
@@ -72,10 +75,8 @@ export default function App() {
           <main className="min-w-0 flex-1 overflow-hidden bg-[var(--bg-canvas)]">
             {activeTab?.type === "analytics" ? (
               <AnalyticsView />
-            ) : activeTab?.type === "document" ? (
-              <div className="flex h-full items-center justify-center p-8 text-sm text-[var(--text-muted)]">
-                Reader canvas for {activeTab.title} (Stage 3)
-              </div>
+            ) : activeTab?.type === "document" && activeTab.documentId ? (
+              <DocumentReader documentId={activeTab.documentId} />
             ) : (
               <LibraryView />
             )}

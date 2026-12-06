@@ -1,14 +1,30 @@
 import { useEffect } from "react";
+import { useReaderStore } from "../stores/useReaderStore";
 import { useWorkspaceStore } from "../stores/useWorkspaceStore";
 
 export function useKeyboardShortcuts() {
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
+      const state = useWorkspaceStore.getState();
+
+      if (event.altKey && (event.key === "ArrowLeft" || event.key === "ArrowRight")) {
+        const activeTab = state.tabs.find((t) => t.id === state.activeTabId);
+        if (activeTab?.type === "document" && activeTab.documentId) {
+          event.preventDefault();
+          useReaderStore
+            .getState()
+            .navigateHistory(
+              activeTab.documentId,
+              event.key === "ArrowLeft" ? -1 : 1,
+            );
+          return;
+        }
+      }
+
       const mod = event.ctrlKey || event.metaKey;
       if (!mod) return;
 
       const key = event.key.toLowerCase();
-      const state = useWorkspaceStore.getState();
 
       if (key === "k") {
         event.preventDefault();

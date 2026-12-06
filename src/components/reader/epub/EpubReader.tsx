@@ -1,0 +1,635 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  ArrowLeft,
+  ArrowRight,
+  Bookmark,
+  ChevronLeft,
+  ChevronRight,
+  Loader2,
+  Palette,
+  Search,
+  Type,
+  X,
+} from "lucide-react";
+import {
+  getEpubChapter,
+  getEpubManifest,
+  saveReadingProgress,
+} from "../../../lib/tauri";
+import { useLibraryStore } from "../../../stores/useLibraryStore";
+import { useReaderStore } from "../../../stores/useReaderStore";
+import { useWorkspaceStore } from "../../../stores/useWorkspaceStore";
+import type { DocumentItem } from "../../../types/library";
+import type {
+  EpubChapter,
+  EpubManifest,
+  EpubTocItem,
+  OutlineItem,
+  ReaderSurface,
+  SavedLocation,
+} from "../../../types/reader";
+
+interface EpubReaderProps {
+  doc: DocumentItem;
+}
+
+const SURFACES: Array<{ id: ReaderSurface; label: string }> = [
+  { id: "match", label: "Match App" },
+  { id: "papyrus", label: "Papyrus" },
+  { id: "sepia", label: "Sepia" },
+  { id: "obsidian", label: "Obsidian" },
+];
+
+function mapTocToOutline(items: EpubTocItem[], prefix = "toc"): OutlineItem[] {
+  return items.map((item, idx) => ({
+    id: `${prefix}-${idx}`,
+    title: item.title,
+    spineIndex: item.spineIndex ?? undefined,
+    href: item.href,
+    children: mapTocToOutline(item.children, `${prefix}-${idx}`),
+  }));
+}
+
+function getEpubSurfaceColors(
+  surface: ReaderSurface,
+  appTheme: "papyrus" | "obsidian",
+): { bg: string; fg: string } {
+  const effective = surface === "match" ? appTheme : surface;
+  switch (effective) {
+    case "papyrus":
+      return { bg: "#FAF6EE", fg: "#24201B" };
+    case "sepia":
+      return { bg: "#F4ECD8", fg: "#3A2F22" };
+    case "obsidian":
+      return { bg: "#161513", fg: "#E8E2D5" };
+    default:
+      return { bg: "var(--bg-canvas)", fg: "var(--text-primary)" };
+  }
+}
+
+export function EpubReader({ doc }: EpubReaderProps) {
+  const appTheme = useWorkspaceStore((s) => s.theme);
+  const readerSurface = useReaderStore((s) => s.readerSurface);
+  const epubFontFamily = useReaderStore((s) => s.epubFontFamily);
+  const epubFontSize = useReaderStore((s) => s.epubFontSize);
+  const epubLineHeight = useReaderStore((s) => s.epubLineHeight);
+  const epubMaxWidth = useReaderStore((s) => s.epubMaxWidth);
+  const session = useReaderStore((s) => s.sessions[doc.id]);
+
+  const setReaderSurface = useReaderStore((s) => s.setReaderSurface);
+  const setEpubFontFamily = useReaderStore((s) => s.setEpubFontFamily);
+  const setEpubFontSize = useReaderStore((s) => s.setEpubFontSize);
+  const setEpubLineHeight = useReaderStore((s) => s.setEpubLineHeight);
+  const setEpubMaxWidth = useReaderStore((s) => s.setEpubMaxWidth);
+  const initSession = useReaderStore((s) => s.initSession);
+  const updateSession = useReaderStore((s) => s.updateSession);
+  const setOutline = useReaderStore((s) => s.setOutline);
+  const loadBookmarks = useReaderStore((s) => s.loadBookmarks);
+  const addBookmark = useReaderStore((s) => s.addBookmark);
+  const pushJumpHistory = useReaderStore((s) => s.pushJumpHistory);
+  const navigateHistory = useReaderStore((s) => s.navigateHistory);
+
+  const [manifest, setManifest] = useState<EpubManifest | null>(null);
+  const [chapter, setChapter] = useState<EpubChapter | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  const [typoOpen, setTypoOpen] = useState(false);
+  const [surfaceOpen, setSurfaceOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [matchCount, setMatchCount] = useState(0);
+
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const articleRef = useRef<HTMLElement>(null);
+  const pendingScrollRatioRef = useRef<number | null>(null);
+  const progressTimerRef = useRef<number | null>(null);
+
+  const initialLocation = useMemo<SavedLocation>(() => {
+    if (!doc.lastLocation) return { spineIndex: 0, scrollRatio: 0 };
+    try {
+      const parsed = JSON.parse(doc.lastLocation) as SavedLocation;
+      return {
+        spineIndex: parsed.spineIndex ?? 0,
+        scrollRatio: parsed.scrollRatio ?? 0,
+      };
+    } catch {
+      return { spineIndex: 0, scrollRatio: 0 };
+    }
+  }, [doc.lastLocation]);
+
+  const currentSpineIndex = session?.currentSpineIndex ?? initialLocation.spineIndex ?? 0;
+  const totalChapters = manifest?.spine.length ?? session?.totalChapters ?? 0;
+  const canGoBack = (session?.jumpIndex ?? -1) > 0;
+  const canGoForward =
+    session !== undefined && session.jumpIndex < session.jumpHistory.length - 1;
+
+  const getScrollRatio = () => {
+    const el = scrollRef.current;
+    if (!el) return 0;
+    const maxScroll = el.scrollHeight - el.clientHeight;
+    if (maxScroll <= 0) return 0;
+    return Math.min(1, Math.max(0, el.scrollTop / maxScroll));
+  };
+
+  const persistProgress = useCallback(
+    (spineIdx: number, scrollRatio: number, chapCount: number) => {
+      if (chapCount <= 0) return;
+      const pct = ((spineIdx + scrollRatio) / chapCount) * 100;
+      updateSession(doc.id, {
+        currentSpineIndex: spineIdx,
+        progressPct: pct,
+      });
+      if (progressTimerRef.current) {
+        window.clearTimeout(progressTimerRef.current);
+      }
+      progressTimerRef.current = window.setTimeout(() => {
+        void saveReadingProgress(
+          doc.id,
+          pct,
+          JSON.stringify({ spineIndex: spineIdx, scrollRatio }),
+          chapCount,
+        ).then(() => {
+          void useLibraryStore.getState().refreshDocuments();
+        });
+      }, 600);
+    },
+    [doc.id, updateSession],
+  );
+
+  // Load EPUB manifest and bookmarks.
+  useEffect(() => {
+    let cancelled = false;
+    const loadManifest = async () => {
+      setLoading(true);
+      setError(null);
+      try {
+        const m = await getEpubManifest(doc.id);
+        if (cancelled) return;
+        setManifest(m);
+
+        const safeSpine = Math.min(
+          Math.max(0, initialLocation.spineIndex ?? 0),
+          Math.max(0, m.spine.length - 1),
+        );
+        pendingScrollRatioRef.current = initialLocation.scrollRatio ?? 0;
+
+        initSession(doc.id, {
+          currentSpineIndex: safeSpine,
+          totalChapters: m.spine.length,
+          progressPct:
+            m.spine.length > 0
+              ? ((safeSpine + (initialLocation.scrollRatio ?? 0)) / m.spine.length) * 100
+              : 0,
+        });
+
+        setOutline(doc.id, mapTocToOutline(m.toc));
+        await loadBookmarks(doc.id);
+      } catch (err) {
+        if (!cancelled) {
+          setError(err instanceof Error ? err.message : "Failed to load EPUB");
+        }
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    };
+    void loadManifest();
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    doc.id,
+    initSession,
+    initialLocation.scrollRatio,
+    initialLocation.spineIndex,
+    loadBookmarks,
+    setOutline,
+  ]);
+
+  // Load current chapter HTML whenever spineIndex changes.
+  useEffect(() => {
+    if (!manifest || manifest.spine.length === 0) return;
+    let cancelled = false;
+
+    const loadChap = async () => {
+      try {
+        const ch = await getEpubChapter(doc.id, currentSpineIndex);
+        if (cancelled) return;
+        setChapter(ch);
+        requestAnimationFrame(() => {
+          const el = scrollRef.current;
+          if (!el) return;
+          const targetRatio = pendingScrollRatioRef.current ?? 0;
+          pendingScrollRatioRef.current = null;
+          const maxScroll = Math.max(0, el.scrollHeight - el.clientHeight);
+          el.scrollTop = Math.round(maxScroll * targetRatio);
+        });
+      } catch (err) {
+        if (!cancelled) {
+          setError(err instanceof Error ? err.message : "Failed to load chapter");
+        }
+      }
+    };
+
+    void loadChap();
+    return () => {
+      cancelled = true;
+    };
+  }, [currentSpineIndex, doc.id, manifest]);
+
+  const goToChapter = useCallback(
+    (targetSpine: number, scrollRatio = 0, recordHistory = false) => {
+      if (totalChapters <= 0) return;
+      const clamped = Math.min(totalChapters - 1, Math.max(0, targetSpine));
+      if (recordHistory && clamped !== currentSpineIndex) {
+        pushJumpHistory(doc.id, {
+          spineIndex: currentSpineIndex,
+          scrollRatio: getScrollRatio(),
+          label: `Chapter ${currentSpineIndex + 1}`,
+        });
+      }
+      pendingScrollRatioRef.current = scrollRatio;
+      persistProgress(clamped, scrollRatio, totalChapters);
+    },
+    [currentSpineIndex, doc.id, persistProgress, pushJumpHistory, totalChapters],
+  );
+
+  // Handle jumps from Outline / Bookmarks / History.
+  useEffect(() => {
+    const jump = session?.pendingJump;
+    if (!jump || typeof jump.spineIndex !== "number") return;
+    goToChapter(jump.spineIndex, jump.scrollRatio ?? 0, false);
+  }, [goToChapter, session?.pendingJump]);
+
+  // Ctrl+F in-chapter search.
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f") {
+        e.preventDefault();
+        setSearchOpen((v) => !v);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
+
+  useEffect(() => {
+    if (!searchOpen || !searchQuery.trim() || !articleRef.current) {
+      setMatchCount(0);
+      return;
+    }
+    const text = articleRef.current.textContent?.toLowerCase() ?? "";
+    const needle = searchQuery.trim().toLowerCase();
+    let count = 0;
+    let idx = text.indexOf(needle);
+    while (idx !== -1) {
+      count += 1;
+      idx = text.indexOf(needle, idx + needle.length);
+    }
+    setMatchCount(count);
+  }, [chapter, searchOpen, searchQuery]);
+
+  // Intercept internal chapter links.
+  const handleArticleClick = (e: React.MouseEvent<HTMLElement>) => {
+    const target = e.target as HTMLElement | null;
+    const anchor = target?.closest("a");
+    if (!anchor) return;
+    const href = anchor.getAttribute("href");
+    if (!href) return;
+
+    if (href.startsWith("http://") || href.startsWith("https://")) {
+      return;
+    }
+    e.preventDefault();
+
+    if (href.startsWith("#")) {
+      const id = href.slice(1);
+      const dest = articleRef.current?.querySelector(`[id="${CSS.escape(id)}"]`);
+      dest?.scrollIntoView({ behavior: "smooth" });
+      return;
+    }
+
+    if (manifest) {
+      const [filePart] = href.split("#");
+      const baseName = filePart.split("/").pop() ?? filePart;
+      const found = manifest.spine.find(
+        (s) => s.href.endsWith(filePart) || s.href.endsWith(baseName),
+      );
+      if (found) {
+        goToChapter(found.index, 0, true);
+      }
+    }
+  };
+
+  const surfaceColors = getEpubSurfaceColors(readerSurface, appTheme);
+  const fontFamilyCss =
+    epubFontFamily === "serif"
+      ? "var(--font-serif)"
+      : epubFontFamily === "mono"
+        ? "var(--font-mono)"
+        : "var(--font-sans)";
+
+  return (
+    <div className="flex h-full flex-col overflow-hidden bg-[var(--bg-canvas)]">
+      {/* Calm EPUB Toolbar */}
+      <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 text-xs select-none">
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            disabled={!canGoBack}
+            title="Back in jump history (Alt+Left)"
+            onClick={() => navigateHistory(doc.id, -1)}
+            className="rounded p-1.5 text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] disabled:opacity-30"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" />
+          </button>
+          <button
+            type="button"
+            disabled={!canGoForward}
+            title="Forward in jump history (Alt+Right)"
+            onClick={() => navigateHistory(doc.id, 1)}
+            className="rounded p-1.5 text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] disabled:opacity-30"
+          >
+            <ArrowRight className="h-3.5 w-3.5" />
+          </button>
+
+          <div className="mx-1 h-4 w-px bg-[var(--border-subtle)]" />
+
+          <button
+            type="button"
+            disabled={currentSpineIndex <= 0}
+            title="Previous chapter"
+            onClick={() => goToChapter(currentSpineIndex - 1, 0, true)}
+            className="rounded p-1 text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] disabled:opacity-30"
+          >
+            <ChevronLeft className="h-3.5 w-3.5" />
+          </button>
+          <span className="px-1.5 font-mono-metrics text-[11px] text-[var(--text-secondary)]">
+            Ch {totalChapters > 0 ? currentSpineIndex + 1 : "—"} / {totalChapters || "—"}
+          </span>
+          <button
+            type="button"
+            disabled={currentSpineIndex >= totalChapters - 1}
+            title="Next chapter"
+            onClick={() => goToChapter(currentSpineIndex + 1, 0, true)}
+            className="rounded p-1 text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] disabled:opacity-30"
+          >
+            <ChevronRight className="h-3.5 w-3.5" />
+          </button>
+        </div>
+
+        <div className="hidden max-w-xs truncate text-xs font-medium text-[var(--text-secondary)] md:block font-serif-reader">
+          {chapter?.title ?? doc.title}
+        </div>
+
+        <div className="relative flex items-center gap-1">
+          <button
+            type="button"
+            title="Typography settings"
+            onClick={() => {
+              setTypoOpen((v) => !v);
+              setSurfaceOpen(false);
+            }}
+            className={`rounded p-1.5 transition-colors ${
+              typoOpen
+                ? "bg-[var(--accent-soft)] text-[var(--accent)]"
+                : "text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
+            }`}
+          >
+            <Type className="h-3.5 w-3.5" />
+          </button>
+
+          {typoOpen && (
+            <div
+              style={{ boxShadow: "var(--shadow-soft)" }}
+              className="absolute right-0 top-9 z-30 w-64 space-y-3 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] p-3.5 text-xs"
+            >
+              <div>
+                <div className="mb-1.5 text-[11px] font-medium text-[var(--text-secondary)]">
+                  Font Family
+                </div>
+                <div className="grid grid-cols-3 gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-0.5">
+                  {(["serif", "sans", "mono"] as const).map((fam) => (
+                    <button
+                      key={fam}
+                      type="button"
+                      onClick={() => setEpubFontFamily(fam)}
+                      className={`rounded py-1 capitalize ${
+                        epubFontFamily === fam
+                          ? "bg-[var(--accent-soft)] font-medium text-[var(--accent)]"
+                          : "text-[var(--text-secondary)]"
+                      }`}
+                    >
+                      {fam}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <div className="mb-1 flex justify-between text-[11px] text-[var(--text-secondary)]">
+                  <span>Font Size</span>
+                  <span className="font-mono-metrics">{epubFontSize}px</span>
+                </div>
+                <input
+                  type="range"
+                  min={13}
+                  max={28}
+                  value={epubFontSize}
+                  onChange={(e) => setEpubFontSize(Number(e.target.value))}
+                  className="w-full accent-[var(--accent)]"
+                />
+              </div>
+
+              <div>
+                <div className="mb-1 flex justify-between text-[11px] text-[var(--text-secondary)]">
+                  <span>Line Height</span>
+                  <span className="font-mono-metrics">{epubLineHeight}</span>
+                </div>
+                <input
+                  type="range"
+                  min={1.35}
+                  max={2.2}
+                  step={0.05}
+                  value={epubLineHeight}
+                  onChange={(e) => setEpubLineHeight(Number(e.target.value))}
+                  className="w-full accent-[var(--accent)]"
+                />
+              </div>
+
+              <div>
+                <div className="mb-1 flex justify-between text-[11px] text-[var(--text-secondary)]">
+                  <span>Measure Width</span>
+                  <span className="font-mono-metrics">{epubMaxWidth}px</span>
+                </div>
+                <input
+                  type="range"
+                  min={540}
+                  max={920}
+                  step={20}
+                  value={epubMaxWidth}
+                  onChange={(e) => setEpubMaxWidth(Number(e.target.value))}
+                  className="w-full accent-[var(--accent)]"
+                />
+              </div>
+            </div>
+          )}
+
+          <button
+            type="button"
+            title="Reader surface theme"
+            onClick={() => {
+              setSurfaceOpen((v) => !v);
+              setTypoOpen(false);
+            }}
+            className="rounded p-1.5 text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
+          >
+            <Palette className="h-3.5 w-3.5" />
+          </button>
+
+          {surfaceOpen && (
+            <div
+              style={{ boxShadow: "var(--shadow-soft)" }}
+              className="absolute right-0 top-9 z-30 w-36 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] p-1"
+            >
+              {SURFACES.map((s) => (
+                <button
+                  key={s.id}
+                  type="button"
+                  onClick={() => {
+                    setReaderSurface(s.id);
+                    setSurfaceOpen(false);
+                  }}
+                  className={`flex w-full items-center rounded px-2.5 py-1.5 text-left text-xs ${
+                    readerSurface === s.id
+                      ? "bg-[var(--accent-soft)] font-medium text-[var(--accent)]"
+                      : "text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                  }`}
+                >
+                  {s.label}
+                </button>
+              ))}
+            </div>
+          )}
+
+          <button
+            type="button"
+            title="Bookmark this position"
+            onClick={() => {
+              const ratio = getScrollRatio();
+              void addBookmark(
+                doc.id,
+                currentSpineIndex + 1,
+                JSON.stringify({ spineIndex: currentSpineIndex, scrollRatio: ratio }),
+                chapter?.title || `Chapter ${currentSpineIndex + 1}`,
+              );
+            }}
+            className="rounded p-1.5 text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
+          >
+            <Bookmark className="h-3.5 w-3.5" />
+          </button>
+
+          <button
+            type="button"
+            title="Find in chapter (Ctrl+F)"
+            onClick={() => setSearchOpen((v) => !v)}
+            className={`rounded p-1.5 transition-colors ${
+              searchOpen
+                ? "bg-[var(--accent-soft)] text-[var(--accent)]"
+                : "text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
+            }`}
+          >
+            <Search className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      </div>
+
+      {searchOpen && (
+        <div className="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-elevated)]/60 px-3 text-xs">
+          <div className="flex items-center gap-2">
+            <Search className="h-3.5 w-3.5 text-[var(--text-muted)]" />
+            <input
+              autoFocus
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Find in current chapter..."
+              className="w-64 bg-transparent text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
+            />
+          </div>
+          <div className="flex items-center gap-2 font-mono-metrics text-[11px] text-[var(--text-secondary)]">
+            <span>{matchCount} matches in chapter</span>
+            <button
+              type="button"
+              onClick={() => setSearchOpen(false)}
+              className="rounded p-1 hover:bg-[var(--bg-hover)]"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Reflowable Reading Surface */}
+      <div
+        ref={scrollRef}
+        onScroll={() => {
+          if (totalChapters > 0) {
+            persistProgress(currentSpineIndex, getScrollRatio(), totalChapters);
+          }
+        }}
+        style={{ backgroundColor: surfaceColors.bg, color: surfaceColors.fg }}
+        className="flex-1 overflow-y-auto px-8 py-10 transition-colors"
+      >
+        {loading ? (
+          <div className="flex h-full flex-col items-center justify-center gap-2 text-xs text-[var(--text-muted)]">
+            <Loader2 className="h-5 w-5 animate-spin text-[var(--accent)]" />
+            <span>Opening {doc.title}...</span>
+          </div>
+        ) : error ? (
+          <div className="mx-auto max-w-md rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] p-6 text-center text-xs text-[var(--text-secondary)]">
+            {error}
+          </div>
+        ) : chapter ? (
+          <div
+            style={{ maxWidth: `${epubMaxWidth}px` }}
+            className="mx-auto flex flex-col"
+          >
+            <article
+              ref={articleRef}
+              onClick={handleArticleClick}
+              style={{
+                fontFamily: fontFamilyCss,
+                fontSize: `${epubFontSize}px`,
+                lineHeight: epubLineHeight,
+              }}
+              className="epub-content"
+              dangerouslySetInnerHTML={{ __html: chapter.html }}
+            />
+
+            <div className="mt-14 flex items-center justify-between border-t border-[var(--border-subtle)] pt-6 text-xs">
+              <button
+                type="button"
+                disabled={currentSpineIndex <= 0}
+                onClick={() => goToChapter(currentSpineIndex - 1, 0, true)}
+                className="flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] px-3.5 py-2 hover:border-[var(--border-strong)] disabled:opacity-35"
+              >
+                <ChevronLeft className="h-3.5 w-3.5" />
+                <span>Previous Chapter</span>
+              </button>
+
+              <button
+                type="button"
+                disabled={currentSpineIndex >= totalChapters - 1}
+                onClick={() => goToChapter(currentSpineIndex + 1, 0, true)}
+                className="flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] px-3.5 py-2 hover:border-[var(--border-strong)] disabled:opacity-35"
+              >
+                <span>Next Chapter</span>
+                <ChevronRight className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
+        ) : null}
+      </div>
+    </div>
+  );
+}
