@@ -1,12 +1,14 @@
 import {
   BarChart3,
   BookOpen,
+  Clock,
   Library,
   PanelLeft,
   PanelRight,
   Search,
   X,
 } from "lucide-react";
+import { useAnalyticsStore } from "../../stores/useAnalyticsStore";
 import { useWorkspaceStore, WorkspaceTab } from "../../stores/useWorkspaceStore";
 
 function TabIcon({ tab }: { tab: WorkspaceTab }) {
@@ -29,6 +31,17 @@ export function TabBar() {
   const toggleLeftSidebar = useWorkspaceStore((s) => s.toggleLeftSidebar);
   const toggleRightPane = useWorkspaceStore((s) => s.toggleRightPane);
   const setCommandPaletteOpen = useWorkspaceStore((s) => s.setCommandPaletteOpen);
+  const openAnalyticsTab = useWorkspaceStore((s) => s.openAnalyticsTab);
+
+  const activeDocId = useAnalyticsStore((s) => s.activeDocId);
+  const sessionSeconds = useAnalyticsStore((s) => s.sessionSeconds);
+  const timerStatus = useAnalyticsStore((s) => s.timerStatus);
+
+  const formatSessionTimer = (secs: number) => {
+    const mins = Math.floor(secs / 60);
+    const rem = secs % 60;
+    return `${mins}m ${String(rem).padStart(2, "0")}s`;
+  };
 
   return (
     <header className="flex h-[38px] shrink-0 items-center justify-between border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 select-none">
@@ -84,6 +97,33 @@ export function TabBar() {
       </div>
 
       <div className="flex shrink-0 items-center gap-1.5 pl-2">
+        {activeDocId && (
+          <button
+            type="button"
+            onClick={openAnalyticsTab}
+            title={
+              timerStatus === "paused"
+                ? "Reading timer paused (idle or unfocused) — click to view Analytics"
+                : "Active reading session — click to view Analytics"
+            }
+            className="flex h-7 items-center gap-1.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/70 px-2 text-[11px] font-mono-metrics text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)]"
+          >
+            <span
+              className={`h-1.5 w-1.5 rounded-full ${
+                timerStatus === "active"
+                  ? "animate-pulse bg-[var(--accent)]"
+                  : "bg-[var(--text-muted)]"
+              }`}
+            />
+            <Clock className="h-3 w-3 text-[var(--text-muted)]" />
+            <span>
+              {timerStatus === "paused"
+                ? `Paused · ${formatSessionTimer(sessionSeconds)}`
+                : formatSessionTimer(sessionSeconds)}
+            </span>
+          </button>
+        )}
+
         <button
           type="button"
           onClick={() => setCommandPaletteOpen(true)}

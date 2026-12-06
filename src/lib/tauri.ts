@@ -1,6 +1,11 @@
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import type {
+  AnalyticsDashboard,
+  RecordHeartbeatInput,
+  SectionTimingItem,
+} from "../types/analytics";
+import type {
   CreateHighlightInput,
   DocumentNote,
   HighlightItem,
@@ -393,4 +398,25 @@ export async function pickMarkdownSavePath(
     filters: [{ name: "Markdown", extensions: ["md"] }],
   });
   return selected ?? null;
+}
+
+export async function recordReadingHeartbeat(
+  input: RecordHeartbeatInput,
+): Promise<number> {
+  if (!isTauriRuntime()) return 0;
+  return invoke<number>("record_reading_heartbeat", { input });
+}
+
+export async function getAnalyticsDashboard(): Promise<AnalyticsDashboard | null> {
+  if (!isTauriRuntime()) return null;
+  return invoke<AnalyticsDashboard>("get_analytics_dashboard");
+}
+
+export async function getDocumentSectionTimings(
+  documentId: string,
+): Promise<SectionTimingItem[]> {
+  if (!isTauriRuntime()) return [];
+  return invoke<SectionTimingItem[]>("get_document_section_timings", {
+    documentId,
+  });
 }

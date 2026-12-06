@@ -12,6 +12,7 @@ import { LibraryView } from "./components/library/LibraryView";
 import { DocumentReader } from "./components/reader/DocumentReader";
 import { useKeyboardShortcuts } from "./hooks/useKeyboardShortcuts";
 import { useLibraryEvents } from "./hooks/useLibraryEvents";
+import { useReadingTimer } from "./hooks/useReadingTimer";
 import { useLibraryStore } from "./stores/useLibraryStore";
 import { useReaderStore } from "./stores/useReaderStore";
 import { useWorkspaceStore } from "./stores/useWorkspaceStore";
@@ -33,6 +34,7 @@ export default function App() {
   const clearToast = useLibraryStore((s) => s.clearToast);
 
   useKeyboardShortcuts();
+  useReadingTimer();
   const { isDraggingFiles } = useLibraryEvents();
 
   useEffect(() => {
