@@ -17,6 +17,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { useLibraryStore } from "../../stores/useLibraryStore";
+import { useReaderStore } from "../../stores/useReaderStore";
 import {
   LibraryKind,
   LibraryStatusFilter,
@@ -66,6 +67,15 @@ export function SidebarLeft() {
 
   const activeTab = tabs.find((t) => t.id === activeTabId);
   const isDocumentTab = activeTab?.type === "document";
+  const activeDocId = isDocumentTab ? activeTab.documentId : undefined;
+  const activeReaderSession = useReaderStore((s) =>
+    activeDocId ? s.sessions[activeDocId] : undefined,
+  );
+  const outlineLoaded = activeReaderSession?.outlineLoaded ?? false;
+  const hasOutline = (activeReaderSession?.outline.length ?? 0) > 0;
+  const showOutlineTab = !outlineLoaded || hasOutline;
+  const effectiveLeftReaderTab =
+    !showOutlineTab && leftReaderTab === "outline" ? "thumbnails" : leftReaderTab;
 
   const totalCount = documents.length;
   const bookCount = documents.filter((d) => d.kind === "book").length;
@@ -134,7 +144,15 @@ export function SidebarLeft() {
           <div className="flex items-center gap-1 border-b border-[var(--border-subtle)] p-2">
             {(
               [
-                { id: "outline", label: "Outline", icon: <ListTree className="h-3.5 w-3.5" /> },
+                ...(showOutlineTab
+                  ? ([
+                      {
+                        id: "outline",
+                        label: "Outline",
+                        icon: <ListTree className="h-3.5 w-3.5" />,
+                      },
+                    ] as const)
+                  : []),
                 { id: "thumbnails", label: "Pages", icon: <Layers className="h-3.5 w-3.5" /> },
                 { id: "bookmarks", label: "Marks", icon: <Bookmark className="h-3.5 w-3.5" /> },
               ] as const
@@ -144,7 +162,7 @@ export function SidebarLeft() {
                 type="button"
                 onClick={() => setLeftReaderTab(item.id)}
                 className={`flex flex-1 items-center justify-center gap-1.5 rounded px-2 py-1 text-xs transition-colors ${
-                  leftReaderTab === item.id
+                  effectiveLeftReaderTab === item.id
                     ? "bg-[var(--bg-canvas)] font-medium text-[var(--text-primary)] shadow-2xs"
                     : "text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
                 }`}
@@ -157,7 +175,7 @@ export function SidebarLeft() {
           <ReaderSidebarContent
             docId={activeTab.documentId ?? ""}
             format={activeTab.format ?? "pdf"}
-            activeTab={leftReaderTab}
+            activeTab={effectiveLeftReaderTab}
             thumbnailSlot={
               activeTab.format === "pdf" && activeTab.documentId ? (
                 <PdfThumbnails docId={activeTab.documentId} />

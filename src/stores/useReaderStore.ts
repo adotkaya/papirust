@@ -23,6 +23,7 @@ export interface DocumentReaderSession {
   totalChapters: number;
   progressPct: number;
   outline: OutlineItem[];
+  outlineLoaded: boolean;
   bookmarks: BookmarkItem[];
   jumpHistory: JumpPoint[];
   jumpIndex: number;
@@ -42,6 +43,7 @@ const DEFAULT_SESSION: DocumentReaderSession = {
   totalChapters: 0,
   progressPct: 0,
   outline: [],
+  outlineLoaded: false,
   bookmarks: [],
   jumpHistory: [],
   jumpIndex: -1,
@@ -237,7 +239,7 @@ export const useReaderStore = create<ReaderState>((set, get) => ({
   },
 
   setOutline: (docId, outline) => {
-    get().updateSession(docId, { outline });
+    get().updateSession(docId, { outline, outlineLoaded: true });
   },
 
   loadBookmarks: async (docId) => {
