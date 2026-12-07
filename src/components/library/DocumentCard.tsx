@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   AlertTriangle,
   BookOpen,
@@ -36,12 +36,17 @@ function CoverOrSpine({ doc }: { doc: DocumentItem }) {
   const coverQueueRemaining = useLibraryStore((s) => s.coverQueueRemaining);
   const [imgFailed, setImgFailed] = useState(false);
 
+  useEffect(() => {
+    setImgFailed(false);
+  }, [coverUrl]);
+
   if (coverUrl && !imgFailed) {
     return (
       <div className="relative h-full w-full bg-[var(--bg-elevated)]">
         <img
           src={coverUrl}
           alt={doc.title}
+          decoding="async"
           onError={() => setImgFailed(true)}
           className="h-full w-full object-cover object-top transition-transform duration-300 group-hover:scale-[1.02] [html[data-theme='obsidian']_&]:brightness-[0.94] [html[data-theme='obsidian']_&]:contrast-[1.02]"
         />

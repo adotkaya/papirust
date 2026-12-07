@@ -282,13 +282,16 @@ export function PdfReader({ doc, isActive = true }: PdfReaderProps) {
               try {
                 if (cancelled || signal.aborted) return;
                 const baseVp = coverPage.getViewport({ scale: 1 });
-                const thumbScale = 360 / baseVp.width;
+                const thumbScale = 240 / Math.max(1, baseVp.width);
                 const thumbVp = coverPage.getViewport({ scale: thumbScale });
                 const offscreen = document.createElement("canvas");
                 offscreen.width = Math.floor(thumbVp.width);
                 offscreen.height = Math.floor(thumbVp.height);
                 const ctx = offscreen.getContext("2d");
                 if (!ctx) return;
+
+                ctx.fillStyle = "#ffffff";
+                ctx.fillRect(0, 0, offscreen.width, offscreen.height);
 
                 const task = coverPage.render({
                   canvas: offscreen,

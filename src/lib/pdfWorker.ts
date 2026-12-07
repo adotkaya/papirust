@@ -6,7 +6,10 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = new URL(
   import.meta.url,
 ).toString();
 
-export function openPdfDocument(data: Uint8Array) {
+export function openPdfDocument(
+  data: Uint8Array,
+  options?: { canvasMaxAreaInBytes?: number },
+) {
   const origin = window.location.origin;
   return pdfjsLib.getDocument({
     data,
@@ -16,7 +19,7 @@ export function openPdfDocument(data: Uint8Array) {
     standardFontDataUrl: `${origin}/pdfjs/standard_fonts/`,
     useWasm: true,
     enableHWA: true,
-    canvasMaxAreaInBytes: 12 * 1024 * 1024,
+    canvasMaxAreaInBytes: options?.canvasMaxAreaInBytes ?? 12 * 1024 * 1024,
   });
 }
 
