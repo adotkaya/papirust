@@ -27,6 +27,25 @@ const LIBRARY_TAB: WorkspaceTab = {
 const clamp = (value: number, min: number, max: number) =>
   Math.min(max, Math.max(min, value));
 
+const THEME_CACHE_KEY = "papirust.theme";
+
+function readCachedTheme(): ThemeMode {
+  try {
+    const saved = window.localStorage.getItem(THEME_CACHE_KEY);
+    return saved === "obsidian" || saved === "papyrus" ? saved : "papyrus";
+  } catch {
+    return "papyrus";
+  }
+}
+
+function writeCachedTheme(theme: ThemeMode): void {
+  try {
+    window.localStorage.setItem(THEME_CACHE_KEY, theme);
+  } catch {
+    // Ignore storage errors in restricted environments.
+  }
+}
+
 interface WorkspaceState {
   theme: ThemeMode;
   tabs: WorkspaceTab[];
@@ -67,7 +86,7 @@ interface WorkspaceState {
 }
 
 export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
-  theme: "papyrus",
+  theme: readCachedTheme(),
   tabs: [LIBRARY_TAB],
   activeTabId: "library",
   libraryKind: "all",
@@ -93,6 +112,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
       };
       if (settings.theme === "papyrus" || settings.theme === "obsidian") {
         next.theme = settings.theme;
+        writeCachedTheme(settings.theme);
       }
       if (typeof settings.leftSidebarOpen === "boolean") {
         next.leftSidebarOpen = settings.leftSidebarOpen;
@@ -117,6 +137,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
 
   setTheme: (theme) => {
     set({ theme });
+    writeCachedTheme(theme);
     void setSetting("theme", theme);
   },
 

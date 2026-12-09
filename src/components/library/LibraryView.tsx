@@ -38,6 +38,7 @@ export function LibraryView() {
   const activeTagId = useLibraryStore((s) => s.activeTagId);
   const activeCollectionId = useLibraryStore((s) => s.activeCollectionId);
   const sortBy = useLibraryStore((s) => s.sortBy);
+  const loading = useLibraryStore((s) => s.loading);
   const importing = useLibraryStore((s) => s.importing);
   const setActiveTagId = useLibraryStore((s) => s.setActiveTagId);
   const setActiveCollectionId = useLibraryStore((s) => s.setActiveCollectionId);
@@ -304,7 +305,7 @@ export function LibraryView() {
           </p>
         )}
 
-        {documents.length === 0 ? (
+        {loading && documents.length === 0 ? null : !loading && documents.length === 0 ? (
           <div className="flex flex-1 flex-col items-center justify-center rounded-xl border border-dashed border-[var(--border-strong)] bg-[var(--bg-surface)]/45 px-6 py-16 text-center">
             <div className="mb-4 flex h-12 w-12 items-center justify-center rounded-full border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--accent)]">
               <BookOpen className="h-5 w-5" strokeWidth={1.6} />

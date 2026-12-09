@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { Upload } from "lucide-react";
 import { AnalyticsView } from "./components/analytics/AnalyticsView";
 import { CommandPalette } from "./components/layout/CommandPalette";
@@ -7,6 +7,7 @@ import { IconRail } from "./components/layout/IconRail";
 import { ResizeHandle } from "./components/layout/ResizeHandle";
 import { RightPane } from "./components/layout/RightPane";
 import { SidebarLeft } from "./components/layout/SidebarLeft";
+import { StartupSplash } from "./components/layout/StartupSplash";
 import { TabBar } from "./components/layout/TabBar";
 import { DocumentInspectorModal } from "./components/library/DocumentInspectorModal";
 import { ImportProgressBanner } from "./components/library/ImportProgressBanner";
@@ -36,6 +37,7 @@ export default function App() {
   const loadAll = useLibraryStore((s) => s.loadAll);
   const toast = useLibraryStore((s) => s.toast);
   const clearToast = useLibraryStore((s) => s.clearToast);
+  const [bootPhase, setBootPhase] = useState<"loading" | "exiting" | "ready">("loading");
 
   useKeyboardShortcuts();
   useReadingTimer();
@@ -43,13 +45,29 @@ export default function App() {
   const { isDraggingFiles } = useLibraryEvents();
 
   useEffect(() => {
-    void hydrateSettings();
-    void useReaderStore.getState().hydrateReaderPrefs();
-    void loadAll();
+    let cancelled = false;
+    let fadeTimer: number | undefined;
+    void Promise.all([
+      hydrateSettings(),
+      useReaderStore.getState().hydrateReaderPrefs(),
+      loadAll(),
+      new Promise<void>((resolve) => window.setTimeout(resolve, 420)),
+    ]).then(() => {
+      if (cancelled) return;
+      setBootPhase("exiting");
+      fadeTimer = window.setTimeout(() => {
+        if (!cancelled) setBootPhase("ready");
+      }, 320);
+    });
+    return () => {
+      cancelled = true;
+      if (fadeTimer !== undefined) window.clearTimeout(fadeTimer);
+    };
   }, [hydrateSettings, loadAll]);
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
+    document.documentElement.style.backgroundColor = "";
   }, [theme]);
 
   // Prevent any external http(s)/mailto link anywhere in the app from hijacking the Tauri webview.
@@ -166,6 +184,8 @@ export default function App() {
           {toast}
         </div>
       )}
+
+      {bootPhase !== "ready" && <StartupSplash exiting={bootPhase === "exiting"} />}
     </div>
   );
 }
