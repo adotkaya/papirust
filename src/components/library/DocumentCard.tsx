@@ -4,6 +4,7 @@ import {
   BookOpen,
   Check,
   FileText,
+  FolderInput,
   SlidersHorizontal,
   Trash2,
 } from "lucide-react";
@@ -11,6 +12,8 @@ import { getCoverUrl } from "../../lib/tauri";
 import { useLibraryStore } from "../../stores/useLibraryStore";
 import { useWorkspaceStore } from "../../stores/useWorkspaceStore";
 import type { DocumentItem } from "../../types/library";
+import { beginLibraryDrag } from "./LibraryDrag";
+import { MoveToFolderMenu } from "./MoveToFolderMenu";
 
 export function formatReadingTime(seconds: number): string {
   if (seconds <= 0) return "0m";
@@ -31,6 +34,44 @@ function openDocumentTab(doc: DocumentItem) {
   });
 }
 
+interface DocumentEntryProps {
+  doc: DocumentItem;
+  /** Allow dragging the entry onto folders (only meaningful in folder view). */
+  enableDrag?: boolean;
+}
+
+function useMoveMenu(doc: DocumentItem) {
+  const moveDocumentsToFolder = useLibraryStore((s) => s.moveDocumentsToFolder);
+  const [anchor, setAnchor] = useState<HTMLElement | null>(null);
+  return {
+    anchor,
+    toggle: (e: React.MouseEvent<HTMLElement>) => {
+      e.stopPropagation();
+      setAnchor((prev) => (prev ? null : e.currentTarget));
+    },
+    menu: anchor ? (
+      <MoveToFolderMenu
+        anchor={anchor}
+        currentFolderId={doc.folderId}
+        onClose={() => setAnchor(null)}
+        onSelect={(folderId) => {
+          setAnchor(null);
+          void moveDocumentsToFolder([doc.id], folderId);
+        }}
+      />
+    ) : null,
+  };
+}
+
+function startDocumentDrag(e: React.PointerEvent, doc: DocumentItem) {
+  beginLibraryDrag(e, {
+    type: "document",
+    id: doc.id,
+    label: doc.title,
+    parentId: doc.folderId,
+  });
+}
+
 function CoverOrSpine({ doc }: { doc: DocumentItem }) {
   const coverUrl = getCoverUrl(doc.coverPath);
   const coverQueueRemaining = useLibraryStore((s) => s.coverQueueRemaining);
@@ -47,6 +88,7 @@ function CoverOrSpine({ doc }: { doc: DocumentItem }) {
           src={coverUrl}
           alt={doc.title}
           decoding="async"
+          draggable={false}
           onError={() => setImgFailed(true)}
           className="h-full w-full object-cover object-top transition-transform duration-300 group-hover:scale-[1.02] [html[data-theme='obsidian']_&]:brightness-[0.94] [html[data-theme='obsidian']_&]:contrast-[1.02]"
         />
@@ -99,11 +141,12 @@ function CoverOrSpine({ doc }: { doc: DocumentItem }) {
   );
 }
 
-export function DocumentGridCard({ doc }: { doc: DocumentItem }) {
+export function DocumentGridCard({ doc, enableDrag = false }: DocumentEntryProps) {
   const setEditingDocumentId = useLibraryStore((s) => s.setEditingDocumentId);
   const updateDocument = useLibraryStore((s) => s.updateDocument);
   const deleteDocument = useLibraryStore((s) => s.deleteDocument);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const moveMenu = useMoveMenu(doc);
 
   const toggleKind = (e: React.MouseEvent) => {
     e.stopPropagation();
@@ -115,6 +158,8 @@ export function DocumentGridCard({ doc }: { doc: DocumentItem }) {
   return (
     <article
       onClick={() => openDocumentTab(doc)}
+      onPointerDown={enableDrag ? (e) => startDocumentDrag(e, doc) : undefined}
+      onDragStart={(e) => e.preventDefault()}
       className="group relative flex cursor-pointer flex-col overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] transition-all hover:border-[var(--border-strong)] hover:bg-[var(--bg-elevated)]/45"
     >
       <div className="relative aspect-[3/4] w-full overflow-hidden border-b border-[var(--border-subtle)] bg-[var(--bg-elevated)]">
@@ -138,6 +183,14 @@ export function DocumentGridCard({ doc }: { doc: DocumentItem }) {
             className="rounded-md border border-[var(--border-strong)] bg-[var(--bg-canvas)]/90 px-1.5 py-1 text-[10px] font-medium text-[var(--text-primary)] backdrop-blur-xs hover:border-[var(--accent)]"
           >
             {doc.kind === "book" ? "Book" : "Paper"}
+          </button>
+          <button
+            type="button"
+            title="Move to folder"
+            onClick={moveMenu.toggle}
+            className="rounded-md border border-[var(--border-strong)] bg-[var(--bg-canvas)]/90 p-1 text-[var(--text-primary)] backdrop-blur-xs hover:border-[var(--accent)]"
+          >
+            <FolderInput className="h-3.5 w-3.5" />
           </button>
           <button
             type="button"
@@ -220,18 +273,22 @@ export function DocumentGridCard({ doc }: { doc: DocumentItem }) {
           </div>
         </div>
       </div>
+      {moveMenu.menu}
     </article>
   );
 }
 
-export function DocumentListRow({ doc }: { doc: DocumentItem }) {
+export function DocumentListRow({ doc, enableDrag = false }: DocumentEntryProps) {
   const setEditingDocumentId = useLibraryStore((s) => s.setEditingDocumentId);
   const deleteDocument = useLibraryStore((s) => s.deleteDocument);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const moveMenu = useMoveMenu(doc);
 
   return (
     <div
       onClick={() => openDocumentTab(doc)}
+      onPointerDown={enableDrag ? (e) => startDocumentDrag(e, doc) : undefined}
+      onDragStart={(e) => e.preventDefault()}
       className="group flex cursor-pointer items-center justify-between gap-4 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3.5 py-2.5 transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--bg-elevated)]/45"
     >
       <div className="flex min-w-0 flex-1 items-center gap-3">
@@ -305,6 +362,14 @@ export function DocumentListRow({ doc }: { doc: DocumentItem }) {
           >
             <SlidersHorizontal className="h-3.5 w-3.5" />
           </button>
+          <button
+            type="button"
+            title="Move to folder"
+            onClick={moveMenu.toggle}
+            className="rounded p-1 text-[var(--text-secondary)] hover:bg-[var(--bg-canvas)] hover:text-[var(--text-primary)]"
+          >
+            <FolderInput className="h-3.5 w-3.5" />
+          </button>
           {confirmDelete ? (
             <button
               type="button"
@@ -333,6 +398,7 @@ export function DocumentListRow({ doc }: { doc: DocumentItem }) {
           )}
         </div>
       </div>
+      {moveMenu.menu}
     </div>
   );
 }

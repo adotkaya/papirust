@@ -1,8 +1,9 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import {
   BookOpen,
   FilePlus2,
   FileText,
+  FolderOpen,
   FolderPlus,
   LayoutGrid,
   Library,
@@ -15,6 +16,10 @@ import { LibraryKind, useWorkspaceStore } from "../../stores/useWorkspaceStore";
 import type { LibrarySortBy } from "../../types/library";
 import { SelectDropdown } from "../ui/SelectDropdown";
 import { DocumentGridCard, DocumentListRow } from "./DocumentCard";
+import { FolderBreadcrumbs } from "./FolderBreadcrumbs";
+import { FolderGridCard, FolderListRow } from "./FolderCard";
+import { computeFolderStats, nextUntitledFolderName } from "./folderUtils";
+import { LibraryDragGhost } from "./LibraryDrag";
 
 export function LibraryView() {
   const libraryKind = useWorkspaceStore((s) => s.libraryKind);
@@ -38,6 +43,10 @@ export function LibraryView() {
   const setSortBy = useLibraryStore((s) => s.setSortBy);
   const importFilesDialog = useLibraryStore((s) => s.importFilesDialog);
   const addWatchedFolderDialog = useLibraryStore((s) => s.addWatchedFolderDialog);
+  const folders = useLibraryStore((s) => s.folders);
+  const currentFolderId = useLibraryStore((s) => s.currentFolderId);
+  const createFolder = useLibraryStore((s) => s.createFolder);
+  const [renamingFolderId, setRenamingFolderId] = useState<string | null>(null);
 
   const filteredDocuments = useMemo(() => {
     const q = librarySearch.trim().toLowerCase();
@@ -93,6 +102,47 @@ export function LibraryView() {
   const activeCollection = collections.find((c) => c.id === activeCollectionId);
   const hasFilters =
     libraryStatusFilter !== "all" || Boolean(activeTag) || Boolean(activeCollection);
+
+  // Folders are an organizational layer for the unfiltered library. As soon as any
+  // filter or search is active, folders dissolve and their matching files are shown flat.
+  const folderMode =
+    libraryKind === "all" &&
+    !hasFilters &&
+    librarySearch.trim() === "" &&
+    !activeTagId &&
+    !activeCollectionId;
+
+  const folderStats = useMemo(
+    () => computeFolderStats(folders, documents),
+    [documents, folders],
+  );
+
+  const visibleFolders = useMemo(
+    () => (folderMode ? folders.filter((f) => f.parentId === currentFolderId) : []),
+    [currentFolderId, folderMode, folders],
+  );
+
+  const visibleDocuments = useMemo(
+    () =>
+      folderMode
+        ? filteredDocuments.filter((d) => (d.folderId ?? null) === currentFolderId)
+        : filteredDocuments,
+    [currentFolderId, filteredDocuments, folderMode],
+  );
+
+  const handleNewFolder = async () => {
+    const created = await createFolder(
+      nextUntitledFolderName(folders, currentFolderId),
+      currentFolderId,
+    );
+    if (created) setRenamingFolderId(created.id);
+  };
+
+  const folderEntryProps = (folderId: string) => ({
+    renaming: renamingFolderId === folderId,
+    onStartRename: () => setRenamingFolderId(folderId),
+    onStopRename: () => setRenamingFolderId(null),
+  });
 
   return (
     <div className="flex h-full flex-col overflow-y-auto bg-[var(--bg-canvas)] px-8 py-7">
@@ -229,6 +279,16 @@ export function LibraryView() {
           </div>
         )}
 
+        {folderMode && documents.length > 0 && (
+          <FolderBreadcrumbs onNewFolder={() => void handleNewFolder()} />
+        )}
+
+        {!folderMode && folders.length > 0 && documents.length > 0 && (
+          <p className="mb-3 text-[11px] text-[var(--text-muted)]">
+            Showing matching files from all folders
+          </p>
+        )}
+
         {documents.length === 0 ? (
           <div className="flex flex-1 flex-col items-center justify-center rounded-xl border border-dashed border-[var(--border-strong)] bg-[var(--bg-surface)]/45 px-6 py-16 text-center">
             <div className="mb-4 flex h-12 w-12 items-center justify-center rounded-full border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--accent)]">
@@ -266,7 +326,17 @@ export function LibraryView() {
               </button>
             </div>
           </div>
-        ) : filteredDocuments.length === 0 ? (
+        ) : folderMode && visibleFolders.length === 0 && visibleDocuments.length === 0 ? (
+          <div className="flex flex-1 flex-col items-center justify-center rounded-xl border border-dashed border-[var(--border-subtle)] bg-[var(--bg-surface)]/30 p-12 text-center">
+            <FolderOpen className="mb-3 h-6 w-6 text-[var(--accent)]/80" strokeWidth={1.5} />
+            <p className="text-sm font-medium text-[var(--text-primary)] font-serif-reader">
+              This folder is empty
+            </p>
+            <p className="mt-1 text-xs text-[var(--text-muted)]">
+              Drag files onto a folder, or use the move button on any card.
+            </p>
+          </div>
+        ) : visibleDocuments.length === 0 && visibleFolders.length === 0 ? (
           <div className="flex flex-1 flex-col items-center justify-center rounded-xl border border-dashed border-[var(--border-subtle)] bg-[var(--bg-surface)]/30 p-12 text-center">
             <p className="text-sm font-medium text-[var(--text-primary)] font-serif-reader">
               No matching books or papers
@@ -277,18 +347,35 @@ export function LibraryView() {
           </div>
         ) : libraryViewMode === "grid" ? (
           <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
-            {filteredDocuments.map((doc) => (
-              <DocumentGridCard key={doc.id} doc={doc} />
+            {visibleFolders.map((folder) => (
+              <FolderGridCard
+                key={folder.id}
+                folder={folder}
+                stats={folderStats.get(folder.id)}
+                {...folderEntryProps(folder.id)}
+              />
+            ))}
+            {visibleDocuments.map((doc) => (
+              <DocumentGridCard key={doc.id} doc={doc} enableDrag={folderMode} />
             ))}
           </div>
         ) : (
           <div className="flex flex-col gap-2">
-            {filteredDocuments.map((doc) => (
-              <DocumentListRow key={doc.id} doc={doc} />
+            {visibleFolders.map((folder) => (
+              <FolderListRow
+                key={folder.id}
+                folder={folder}
+                stats={folderStats.get(folder.id)}
+                {...folderEntryProps(folder.id)}
+              />
+            ))}
+            {visibleDocuments.map((doc) => (
+              <DocumentListRow key={doc.id} doc={doc} enableDrag={folderMode} />
             ))}
           </div>
         )}
       </div>
+      <LibraryDragGhost />
     </div>
   );
 }
