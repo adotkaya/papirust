@@ -1,3 +1,4 @@
+pub mod folders;
 pub mod metadata_lookup;
 pub mod watcher;
 
@@ -64,6 +65,7 @@ pub struct DocumentItem {
     pub tags: Vec<TagItem>,
     pub collection_ids: Vec<String>,
     pub file_exists: bool,
+    pub folder_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -383,7 +385,7 @@ pub fn list_documents(db: &Database, query: &LibraryQuery) -> Result<Vec<Documen
             d.id, d.file_path, d.content_hash, d.kind, d.format, d.title, d.authors,
             d.year, d.venue, d.doi, d.arxiv_id, d.cover_path, d.page_count, d.word_count,
             d.status, d.progress_pct, d.last_location, d.total_active_seconds,
-            d.created_at, d.updated_at, d.last_opened_at
+            d.created_at, d.updated_at, d.last_opened_at, d.folder_id
         FROM documents d
         WHERE 1 = 1
         ",
@@ -473,6 +475,7 @@ pub fn list_documents(db: &Database, query: &LibraryQuery) -> Result<Vec<Documen
             tags: Vec::new(),
             collection_ids: Vec::new(),
             file_exists,
+            folder_id: row.get(21)?,
         })
     })?;
 

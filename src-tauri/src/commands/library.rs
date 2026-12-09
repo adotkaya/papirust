@@ -3,6 +3,7 @@ use std::path::PathBuf;
 use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::db::Database;
+use crate::library::folders::{self, FolderItem};
 use crate::library::metadata_lookup::lookup_paper_metadata;
 use crate::library::watcher::FolderWatcher;
 use crate::library::{
@@ -263,4 +264,46 @@ pub async fn lookup_and_apply_paper_metadata(
         status: None,
     };
     library::update_document(&db, &id, &patch).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn list_folders(db: State<'_, Database>) -> Result<Vec<FolderItem>, String> {
+    folders::list_folders(&db).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn create_folder(
+    db: State<'_, Database>,
+    name: String,
+    parent_id: Option<String>,
+) -> Result<FolderItem, String> {
+    folders::create_folder(&db, &name, parent_id.as_deref())
+}
+
+#[tauri::command]
+pub fn rename_folder(db: State<'_, Database>, id: String, name: String) -> Result<(), String> {
+    folders::rename_folder(&db, &id, &name)
+}
+
+#[tauri::command]
+pub fn move_folder(
+    db: State<'_, Database>,
+    id: String,
+    parent_id: Option<String>,
+) -> Result<(), String> {
+    folders::move_folder(&db, &id, parent_id.as_deref())
+}
+
+#[tauri::command]
+pub fn delete_folder(db: State<'_, Database>, id: String) -> Result<(), String> {
+    folders::delete_folder(&db, &id)
+}
+
+#[tauri::command]
+pub fn set_documents_folder(
+    db: State<'_, Database>,
+    document_ids: Vec<String>,
+    folder_id: Option<String>,
+) -> Result<(), String> {
+    folders::set_documents_folder(&db, &document_ids, folder_id.as_deref())
 }

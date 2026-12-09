@@ -1,5 +1,6 @@
 /// Ordered list of SQLite schema migrations: `(version, name, sql)`.
-pub const MIGRATIONS: &[(i64, &str, &str)] = &[(
+pub const MIGRATIONS: &[(i64, &str, &str)] = &[
+    (
     1,
     "001_initial_schema",
     r#"
@@ -142,4 +143,23 @@ pub const MIGRATIONS: &[(i64, &str, &str)] = &[(
         tokenize='unicode61 remove_diacritics 2'
     );
     "#,
-)];
+    ),
+    (
+        2,
+        "002_library_folders",
+        r#"
+        CREATE TABLE IF NOT EXISTS folders (
+            id TEXT PRIMARY KEY,
+            name TEXT NOT NULL,
+            parent_id TEXT REFERENCES folders(id) ON DELETE CASCADE,
+            created_at TEXT NOT NULL
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_folders_parent ON folders(parent_id);
+
+        ALTER TABLE documents ADD COLUMN folder_id TEXT REFERENCES folders(id) ON DELETE SET NULL;
+
+        CREATE INDEX IF NOT EXISTS idx_documents_folder ON documents(folder_id);
+        "#,
+    ),
+];
