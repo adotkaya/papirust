@@ -102,6 +102,41 @@ pub fn create_folder(
     Ok(item)
 }
 
+/// Finds an existing sibling folder by case-insensitive name under `parent_id`,
+/// or creates it if none exists.
+pub fn find_or_create_folder(
+    db: &Database,
+    name: &str,
+    parent_id: Option<&str>,
+) -> Result<FolderItem, String> {
+    let name = normalize_name(name)?;
+    let parent_id = parent_id.filter(|p| !p.is_empty());
+    {
+        let conn = db.conn().map_err(|e| e.to_string())?;
+        let existing: Option<FolderItem> = conn
+            .query_row(
+                "SELECT id, name, parent_id, created_at FROM folders
+                 WHERE parent_id IS ?1 AND lower(name) = lower(?2)
+                 LIMIT 1",
+                params![parent_id, &name],
+                |row| {
+                    Ok(FolderItem {
+                        id: row.get(0)?,
+                        name: row.get(1)?,
+                        parent_id: row.get(2)?,
+                        created_at: row.get(3)?,
+                    })
+                },
+            )
+            .optional()
+            .map_err(|e| e.to_string())?;
+        if let Some(found) = existing {
+            return Ok(found);
+        }
+    }
+    create_folder(db, &name, parent_id)
+}
+
 pub fn rename_folder(db: &Database, id: &str, name: &str) -> Result<(), String> {
     let name = normalize_name(name)?;
     let conn = db.conn().map_err(|e| e.to_string())?;

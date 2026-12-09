@@ -5,6 +5,7 @@ import {
   FileText,
   FolderOpen,
   FolderPlus,
+  FolderUp,
   LayoutGrid,
   Library,
   List,
@@ -42,6 +43,7 @@ export function LibraryView() {
   const setActiveCollectionId = useLibraryStore((s) => s.setActiveCollectionId);
   const setSortBy = useLibraryStore((s) => s.setSortBy);
   const importFilesDialog = useLibraryStore((s) => s.importFilesDialog);
+  const importFoldersDialog = useLibraryStore((s) => s.importFoldersDialog);
   const addWatchedFolderDialog = useLibraryStore((s) => s.addWatchedFolderDialog);
   const folders = useLibraryStore((s) => s.folders);
   const currentFolderId = useLibraryStore((s) => s.currentFolderId);
@@ -233,6 +235,19 @@ export function LibraryView() {
               type="button"
               disabled={importing}
               onClick={() =>
+                void importFoldersDialog(libraryKind === "all" ? undefined : libraryKind)
+              }
+              title="Import folders (keeps folder structure and skips non-PDF/EPUB files)"
+              className="flex h-8 items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 text-xs font-medium text-[var(--text-primary)] transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)] disabled:opacity-50"
+            >
+              <FolderUp className="h-3.5 w-3.5" />
+              <span>Import Folder</span>
+            </button>
+
+            <button
+              type="button"
+              disabled={importing}
+              onClick={() =>
                 void importFilesDialog(libraryKind === "all" ? undefined : libraryKind)
               }
               className="flex h-8 items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3 text-xs font-medium text-[var(--accent-fg)] transition-opacity hover:opacity-90 disabled:opacity-50"
@@ -311,6 +326,14 @@ export function LibraryView() {
               >
                 <FilePlus2 className="h-3.5 w-3.5" />
                 <span>Import EPUB or PDF</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => void importFoldersDialog()}
+                className="flex items-center gap-2 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-3.5 py-2 text-xs font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-hover)]"
+              >
+                <FolderUp className="h-3.5 w-3.5" />
+                <span>Import Folders</span>
               </button>
               <button
                 type="button"

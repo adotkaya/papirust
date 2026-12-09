@@ -3,7 +3,7 @@ pub mod metadata_lookup;
 pub mod watcher;
 
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use chrono::Utc;
 use rusqlite::{params, OptionalExtension};
@@ -181,10 +181,21 @@ pub fn import_single_file(
     path: &Path,
     kind_override: Option<&str>,
 ) -> Result<ImportOutcome, String> {
+    import_single_file_in_folder(db, covers_dir, path, kind_override, None)
+}
+
+pub fn import_single_file_in_folder(
+    db: &Database,
+    covers_dir: &Path,
+    path: &Path,
+    kind_override: Option<&str>,
+    folder_id: Option<&str>,
+) -> Result<ImportOutcome, String> {
     let format = DocumentFormat::from_path(path)
         .ok_or_else(|| format!("Unsupported file type: {}", path.display()))?;
     let canonical = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
     let path_str = canonical.to_string_lossy().to_string();
+    let folder_id = folder_id.filter(|f| !f.is_empty());
 
     let hash = compute_sha256(&canonical).map_err(|e| e.to_string())?;
     let now = Utc::now().to_rfc3339();
@@ -203,6 +214,13 @@ pub fn import_single_file(
             .map_err(|e| e.to_string())?;
 
         if let Some((doc_id, old_hash)) = existing_by_path {
+            if let Some(fid) = folder_id {
+                conn.execute(
+                    "UPDATE documents SET folder_id = COALESCE(folder_id, ?1) WHERE id = ?2",
+                    params![fid, &doc_id],
+                )
+                .map_err(|e| e.to_string())?;
+            }
             if old_hash == hash {
                 return Ok(ImportOutcome::Skipped);
             }
@@ -225,6 +243,13 @@ pub fn import_single_file(
             .map_err(|e| e.to_string())?;
 
         if let Some((doc_id, old_path)) = existing_by_hash {
+            if let Some(fid) = folder_id {
+                conn.execute(
+                    "UPDATE documents SET folder_id = COALESCE(folder_id, ?1) WHERE id = ?2",
+                    params![fid, &doc_id],
+                )
+                .map_err(|e| e.to_string())?;
+            }
             if !Path::new(&old_path).exists() {
                 conn.execute(
                     "UPDATE documents SET file_path = ?1, updated_at = ?2 WHERE id = ?3",
@@ -269,8 +294,8 @@ pub fn import_single_file(
         INSERT INTO documents (
             id, file_path, content_hash, kind, format, title, authors, year,
             doi, arxiv_id, cover_path, page_count, word_count, status,
-            progress_pct, total_active_seconds, created_at, updated_at
-        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, 'unread', 0.0, 0, ?14, ?14)
+            progress_pct, total_active_seconds, folder_id, created_at, updated_at
+        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, 'unread', 0.0, 0, ?14, ?15, ?15)
         ",
         params![
             doc_id,
@@ -286,6 +311,7 @@ pub fn import_single_file(
             cover_filename,
             meta.page_count,
             meta.word_count,
+            folder_id,
             now
         ],
     )
@@ -296,36 +322,78 @@ pub fn import_single_file(
     Ok(ImportOutcome::Imported)
 }
 
-pub fn collect_importable_files(paths: &[PathBuf]) -> Vec<PathBuf> {
-    let mut files = Vec::new();
+pub fn collect_importable_entries(paths: &[PathBuf]) -> Vec<(PathBuf, Vec<String>)> {
+    let mut entries = Vec::new();
     for path in paths {
         if path.is_dir() {
-            for entry in WalkDir::new(path).into_iter().filter_map(|e| e.ok()) {
+            let root_name = path
+                .file_name()
+                .and_then(|s| s.to_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string);
+
+            let walker = WalkDir::new(path).into_iter().filter_entry(|e| {
+                e.depth() == 0
+                    || !e
+                        .file_name()
+                        .to_str()
+                        .is_some_and(|n| n.starts_with('.'))
+            });
+
+            for entry in walker.filter_map(|e| e.ok()) {
                 let p = entry.path();
                 if p.is_file() && DocumentFormat::from_path(p).is_some() {
-                    files.push(p.to_path_buf());
+                    let mut segments = Vec::new();
+                    if let Some(root) = &root_name {
+                        segments.push(root.clone());
+                    }
+                    if let Some(rel_parent) =
+                        p.parent().and_then(|parent| parent.strip_prefix(path).ok())
+                    {
+                        for comp in rel_parent.components() {
+                            if let Component::Normal(os) = comp {
+                                if let Some(s) = os.to_str().map(str::trim).filter(|s| !s.is_empty())
+                                {
+                                    segments.push(s.to_string());
+                                }
+                            }
+                        }
+                    }
+                    entries.push((p.to_path_buf(), segments));
                 }
             }
         } else if path.is_file() && DocumentFormat::from_path(path).is_some() {
-            files.push(path.to_path_buf());
+            entries.push((path.to_path_buf(), Vec::new()));
         }
     }
-    files
+    entries
 }
 
-pub fn import_paths_with_progress<F>(
+pub fn collect_importable_files(paths: &[PathBuf]) -> Vec<PathBuf> {
+    collect_importable_entries(paths)
+        .into_iter()
+        .map(|(p, _)| p)
+        .collect()
+}
+
+pub fn import_paths_in_folder_with_progress<F>(
     db: &Database,
     covers_dir: &Path,
     paths: &[PathBuf],
     default_kind: Option<&str>,
+    target_folder_id: Option<&str>,
+    preserve_folders: bool,
     mut on_progress: F,
 ) -> ImportReport
 where
     F: FnMut(&ImportProgressEvent),
 {
     let mut report = ImportReport::default();
-    let files = collect_importable_files(paths);
-    let total = files.len();
+    let entries = collect_importable_entries(paths);
+    let total = entries.len();
+    let target_folder_id = target_folder_id.filter(|f| !f.is_empty());
+    let mut folder_cache: HashMap<Vec<String>, String> = HashMap::new();
 
     on_progress(&ImportProgressEvent {
         current: 0,
@@ -338,14 +406,61 @@ where
         done: total == 0,
     });
 
-    for (idx, file_path) in files.iter().enumerate() {
+    for (idx, (file_path, segments)) in entries.into_iter().enumerate() {
         let filename = file_path
             .file_name()
             .and_then(|s| s.to_str())
             .unwrap_or("file")
             .to_string();
 
-        match import_single_file(db, covers_dir, file_path, default_kind) {
+        let resolved_folder_id = if preserve_folders && !segments.is_empty() {
+            let mut parent = target_folder_id.map(str::to_string);
+            let mut failed_folder = false;
+            for depth in 0..segments.len() {
+                let prefix = &segments[..=depth];
+                if let Some(cached) = folder_cache.get(prefix) {
+                    parent = Some(cached.clone());
+                    continue;
+                }
+                match folders::find_or_create_folder(db, &segments[depth], parent.as_deref()) {
+                    Ok(folder) => {
+                        folder_cache.insert(prefix.to_vec(), folder.id.clone());
+                        parent = Some(folder.id);
+                    }
+                    Err(err) => {
+                        report
+                            .failed
+                            .push(format!("{}: {}", file_path.display(), err));
+                        failed_folder = true;
+                        break;
+                    }
+                }
+            }
+            if failed_folder {
+                on_progress(&ImportProgressEvent {
+                    current: idx + 1,
+                    total,
+                    filename,
+                    imported: report.imported,
+                    moved_relinked: report.moved_relinked,
+                    skipped: report.skipped,
+                    failed: report.failed.len(),
+                    done: idx + 1 == total,
+                });
+                continue;
+            }
+            parent
+        } else {
+            target_folder_id.map(str::to_string)
+        };
+
+        match import_single_file_in_folder(
+            db,
+            covers_dir,
+            &file_path,
+            default_kind,
+            resolved_folder_id.as_deref(),
+        ) {
             Ok(ImportOutcome::Imported) => report.imported += 1,
             Ok(ImportOutcome::MovedRelinked) => report.moved_relinked += 1,
             Ok(ImportOutcome::Skipped) => report.skipped += 1,
@@ -365,6 +480,27 @@ where
     }
 
     report
+}
+
+pub fn import_paths_with_progress<F>(
+    db: &Database,
+    covers_dir: &Path,
+    paths: &[PathBuf],
+    default_kind: Option<&str>,
+    on_progress: F,
+) -> ImportReport
+where
+    F: FnMut(&ImportProgressEvent),
+{
+    import_paths_in_folder_with_progress(
+        db,
+        covers_dir,
+        paths,
+        default_kind,
+        None,
+        false,
+        on_progress,
+    )
 }
 
 pub fn import_paths(
@@ -997,6 +1133,79 @@ mod tests {
         assert!(remaining.is_empty());
 
         let _ = std::fs::remove_file(&p);
+        let _ = std::fs::remove_dir_all(&covers_dir);
+    }
+
+    #[test]
+    fn bulk_folder_import_preserves_hierarchy_and_skips_unsupported_files() {
+        let db = Database::open_in_memory().expect("open db");
+        let covers_dir = std::env::temp_dir().join(format!("papirust_cov_{}", Uuid::new_v4()));
+        let root_dir = std::env::temp_dir().join(format!("papirust_bulk_{}", Uuid::new_v4()));
+        let sub_dir = root_dir.join("Nested");
+        let empty_dir = root_dir.join("OnlyUnsupported");
+        std::fs::create_dir_all(&sub_dir).unwrap();
+        std::fs::create_dir_all(&empty_dir).unwrap();
+
+        let root_pdf = root_dir.join("top.pdf");
+        let nested_pdf = sub_dir.join("deep.pdf");
+        let txt_file = root_dir.join("notes.txt");
+        let jpg_file = empty_dir.join("cover.jpg");
+        std::fs::write(&root_pdf, b"%PDF-1.4\nTop PDF").unwrap();
+        std::fs::write(&nested_pdf, b"%PDF-1.4\nNested PDF").unwrap();
+        std::fs::write(&txt_file, b"ignored text").unwrap();
+        std::fs::write(&jpg_file, b"ignored image").unwrap();
+
+        let report = import_paths_in_folder_with_progress(
+            &db,
+            &covers_dir,
+            &[root_dir.clone()],
+            None,
+            None,
+            true,
+            |_| {},
+        );
+        assert_eq!(report.imported, 2);
+        assert!(report.failed.is_empty());
+        // Unsupported files remain untouched on disk.
+        assert!(txt_file.exists());
+        assert!(jpg_file.exists());
+
+        let all_folders = folders::list_folders(&db).unwrap();
+        assert_eq!(all_folders.len(), 2);
+        let root_folder = all_folders
+            .iter()
+            .find(|f| f.parent_id.is_none())
+            .expect("root folder");
+        let nested_folder = all_folders
+            .iter()
+            .find(|f| f.parent_id.as_deref() == Some(root_folder.id.as_str()))
+            .expect("nested folder");
+        assert_eq!(nested_folder.name, "Nested");
+
+        let docs = list_documents(&db, &LibraryQuery::default()).unwrap();
+        assert_eq!(docs.len(), 2);
+        let top_doc = docs.iter().find(|d| d.title == "top").unwrap();
+        let deep_doc = docs.iter().find(|d| d.title == "deep").unwrap();
+        assert_eq!(top_doc.folder_id.as_deref(), Some(root_folder.id.as_str()));
+        assert_eq!(
+            deep_doc.folder_id.as_deref(),
+            Some(nested_folder.id.as_str())
+        );
+
+        // Re-importing the same directory reuses existing folders without duplicating.
+        let second = import_paths_in_folder_with_progress(
+            &db,
+            &covers_dir,
+            &[root_dir.clone()],
+            None,
+            None,
+            true,
+            |_| {},
+        );
+        assert_eq!(second.skipped, 2);
+        assert_eq!(folders::list_folders(&db).unwrap().len(), 2);
+
+        let _ = std::fs::remove_dir_all(&root_dir);
         let _ = std::fs::remove_dir_all(&covers_dir);
     }
 }

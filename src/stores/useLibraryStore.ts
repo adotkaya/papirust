@@ -17,6 +17,7 @@ import {
   lookupAndApplyPaperMetadata,
   moveFolder as moveFolderApi,
   pickFilesToImport,
+  pickFoldersToImport,
   pickFolderToWatch,
   removeWatchedFolder,
   renameFolder as renameFolderApi,
@@ -77,6 +78,7 @@ interface LibraryState {
   setSortBy: (sortBy: LibrarySortBy) => void;
   setEditingDocumentId: (id: string | null) => void;
   importFilesDialog: (defaultKind?: DocumentKind) => Promise<void>;
+  importFoldersDialog: (defaultKind?: DocumentKind) => Promise<void>;
   importDroppedPaths: (paths: string[], defaultKind?: DocumentKind) => Promise<void>;
   addWatchedFolderDialog: (defaultKind: DocumentKind) => Promise<void>;
   removeWatchedFolder: (id: string) => Promise<void>;
@@ -188,11 +190,17 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
     await get().importDroppedPaths(paths, defaultKind);
   },
 
+  importFoldersDialog: async (defaultKind) => {
+    const paths = await pickFoldersToImport();
+    if (paths.length === 0) return;
+    await get().importDroppedPaths(paths, defaultKind);
+  },
+
   importDroppedPaths: async (paths, defaultKind) => {
     if (paths.length === 0) return;
     set({ importing: true });
     try {
-      const report = await importPaths(paths, defaultKind);
+      const report = await importPaths(paths, defaultKind, get().currentFolderId);
       await get().refreshDocuments();
       get().showToast(formatImportReport(report));
     } catch (err) {

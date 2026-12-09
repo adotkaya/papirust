@@ -37,6 +37,7 @@ pub async fn import_paths(
     app: AppHandle,
     paths: Vec<String>,
     default_kind: Option<String>,
+    target_folder_id: Option<String>,
 ) -> Result<ImportReport, String> {
     let buf_paths: Vec<PathBuf> = paths.into_iter().map(PathBuf::from).collect();
     tauri::async_runtime::spawn_blocking(move || {
@@ -44,11 +45,13 @@ pub async fn import_paths(
         let paths_state = app.state::<LibraryPaths>();
         let mut last_notified_changes = 0usize;
 
-        let report = library::import_paths_with_progress(
+        let report = library::import_paths_in_folder_with_progress(
             &db,
             &paths_state.covers_dir,
             &buf_paths,
             default_kind.as_deref(),
+            target_folder_id.as_deref(),
+            true,
             |progress| {
                 let _ = app.emit("library:import-progress", progress);
                 let changes = progress.imported + progress.moved_relinked;

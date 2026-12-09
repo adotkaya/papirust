@@ -109,6 +109,17 @@ export async function pickFilesToImport(): Promise<string[]> {
   return Array.isArray(selected) ? selected : [selected];
 }
 
+export async function pickFoldersToImport(): Promise<string[]> {
+  if (!isTauriRuntime()) return [];
+  const selected = await openDialog({
+    multiple: true,
+    directory: true,
+    title: "Import Folders",
+  });
+  if (!selected) return [];
+  return Array.isArray(selected) ? selected : [selected];
+}
+
 export async function pickFolderToWatch(): Promise<string | null> {
   if (!isTauriRuntime()) return null;
   const selected = await openDialog({
@@ -128,6 +139,7 @@ export async function listDocuments(query?: LibraryQuery): Promise<DocumentItem[
 export async function importPaths(
   paths: string[],
   defaultKind?: DocumentKind,
+  targetFolderId?: string | null,
 ): Promise<ImportReport> {
   if (!isTauriRuntime()) {
     return { imported: 0, movedRelinked: 0, skipped: 0, failed: [] };
@@ -135,6 +147,7 @@ export async function importPaths(
   return invoke<ImportReport>("import_paths", {
     paths,
     defaultKind: defaultKind ?? null,
+    targetFolderId: targetFolderId ?? null,
   });
 }
 
