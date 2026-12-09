@@ -48,6 +48,14 @@ export interface DocumentItem {
   tags: TagItem[];
   collectionIds: string[];
   fileExists: boolean;
+  folderId: string | null;
+}
+
+export interface FolderItem {
+  id: string;
+  name: string;
+  parentId: string | null;
+  createdAt: string;
 }
 
 export interface WatchedFolder {

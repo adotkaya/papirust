@@ -3,20 +3,26 @@ import {
   addWatchedFolder,
   createCollection,
   createTag,
+  createFolder as createFolderApi,
   deleteCollection,
   deleteDocument,
+  deleteFolder as deleteFolderApi,
   deleteTag,
   importPaths,
   listCollections,
   listDocuments,
+  listFolders,
   listTags,
   listWatchedFolders,
   lookupAndApplyPaperMetadata,
+  moveFolder as moveFolderApi,
   pickFilesToImport,
   pickFolderToWatch,
   removeWatchedFolder,
+  renameFolder as renameFolderApi,
   scanWatchedFolders,
   setDocumentCollection,
+  setDocumentsFolder,
   setDocumentTag,
   toggleWatchedFolder,
   updateDocument,
@@ -26,6 +32,7 @@ import type {
   DocumentItem,
   DocumentKind,
   DocumentPatch,
+  FolderItem,
   ImportProgress,
   ImportReport,
   LibrarySortBy,
@@ -47,6 +54,8 @@ interface LibraryState {
   documents: DocumentItem[];
   tags: TagItem[];
   collections: CollectionItem[];
+  folders: FolderItem[];
+  currentFolderId: string | null;
   watchedFolders: WatchedFolder[];
   activeTagId: string | null;
   activeCollectionId: string | null;
@@ -93,12 +102,21 @@ interface LibraryState {
   ) => Promise<void>;
   showToast: (message: string) => void;
   clearToast: () => void;
+  setCurrentFolderId: (id: string | null) => void;
+  refreshFolders: () => Promise<void>;
+  createFolder: (name: string, parentId: string | null) => Promise<FolderItem | null>;
+  renameFolder: (id: string, name: string) => Promise<void>;
+  moveFolder: (id: string, parentId: string | null) => Promise<void>;
+  deleteFolder: (id: string) => Promise<void>;
+  moveDocumentsToFolder: (documentIds: string[], folderId: string | null) => Promise<void>;
 }
 
 export const useLibraryStore = create<LibraryState>((set, get) => ({
   documents: [],
   tags: [],
   collections: [],
+  folders: [],
+  currentFolderId: null,
   watchedFolders: [],
   activeTagId: null,
   activeCollectionId: null,
@@ -115,13 +133,14 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
     set({ loading: true });
     try {
       const { sortBy } = get();
-      const [documents, tags, collections, watchedFolders] = await Promise.all([
+      const [documents, tags, collections, watchedFolders, folders] = await Promise.all([
         listDocuments({ sortBy }),
         listTags(),
         listCollections(),
         listWatchedFolders(),
+        listFolders(),
       ]);
-      set({ documents, tags, collections, watchedFolders, loading: false });
+      set({ documents, tags, collections, watchedFolders, folders, loading: false });
       void useWorkspaceStore.getState().hydrateSettings();
     } catch (err) {
       set({ loading: false });
@@ -131,12 +150,22 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
 
   refreshDocuments: async () => {
     const { sortBy } = get();
-    const [documents, tags, collections] = await Promise.all([
+    const [documents, tags, collections, folders] = await Promise.all([
       listDocuments({ sortBy }),
       listTags(),
       listCollections(),
+      listFolders(),
     ]);
-    set({ documents, tags, collections });
+    set((state) => ({
+      documents,
+      tags,
+      collections,
+      folders,
+      currentFolderId:
+        state.currentFolderId && folders.some((f) => f.id === state.currentFolderId)
+          ? state.currentFolderId
+          : null,
+    }));
     void useWorkspaceStore.getState().hydrateSettings();
   },
 
@@ -284,4 +313,71 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
 
   showToast: (toast) => set({ toast }),
   clearToast: () => set({ toast: null }),
+
+  setCurrentFolderId: (currentFolderId) => set({ currentFolderId }),
+
+  refreshFolders: async () => {
+    const folders = await listFolders();
+    set((state) => ({
+      folders,
+      currentFolderId:
+        state.currentFolderId && folders.some((f) => f.id === state.currentFolderId)
+          ? state.currentFolderId
+          : null,
+    }));
+  },
+
+  createFolder: async (name, parentId) => {
+    try {
+      const created = await createFolderApi(name, parentId);
+      await get().refreshFolders();
+      return created;
+    } catch (err) {
+      get().showToast(typeof err === "string" ? err : "Could not create folder");
+      return null;
+    }
+  },
+
+  renameFolder: async (id, name) => {
+    try {
+      await renameFolderApi(id, name);
+      await get().refreshFolders();
+    } catch (err) {
+      get().showToast(typeof err === "string" ? err : "Could not rename folder");
+    }
+  },
+
+  moveFolder: async (id, parentId) => {
+    try {
+      await moveFolderApi(id, parentId);
+      await get().refreshFolders();
+    } catch (err) {
+      get().showToast(typeof err === "string" ? err : "Could not move folder");
+    }
+  },
+
+  deleteFolder: async (id) => {
+    try {
+      await deleteFolderApi(id);
+      await get().refreshDocuments();
+      get().showToast("Folder removed; its contents moved up a level");
+    } catch (err) {
+      get().showToast(typeof err === "string" ? err : "Could not delete folder");
+    }
+  },
+
+  moveDocumentsToFolder: async (documentIds, folderId) => {
+    if (documentIds.length === 0) return;
+    const ids = new Set(documentIds);
+    // Optimistic update so the card disappears from the current view instantly.
+    set((state) => ({
+      documents: state.documents.map((d) => (ids.has(d.id) ? { ...d, folderId } : d)),
+    }));
+    try {
+      await setDocumentsFolder(documentIds, folderId);
+    } catch (err) {
+      get().showToast(typeof err === "string" ? err : "Could not move file");
+      await get().refreshDocuments();
+    }
+  },
 }));

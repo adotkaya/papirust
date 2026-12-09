@@ -22,6 +22,7 @@ import type {
   DocumentItem,
   DocumentKind,
   DocumentPatch,
+  FolderItem,
   ImportReport,
   LibraryQuery,
   TagItem,
@@ -206,6 +207,42 @@ export async function setDocumentCollection(
     collectionId,
     attached,
   });
+}
+
+export async function listFolders(): Promise<FolderItem[]> {
+  if (!isTauriRuntime()) return [];
+  return invoke<FolderItem[]>("list_folders");
+}
+
+export async function createFolder(
+  name: string,
+  parentId: string | null,
+): Promise<FolderItem | null> {
+  if (!isTauriRuntime()) return null;
+  return invoke<FolderItem>("create_folder", { name, parentId });
+}
+
+export async function renameFolder(id: string, name: string): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke("rename_folder", { id, name });
+}
+
+export async function moveFolder(id: string, parentId: string | null): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke("move_folder", { id, parentId });
+}
+
+export async function deleteFolder(id: string): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke("delete_folder", { id });
+}
+
+export async function setDocumentsFolder(
+  documentIds: string[],
+  folderId: string | null,
+): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke("set_documents_folder", { documentIds, folderId });
 }
 
 export async function listWatchedFolders(): Promise<WatchedFolder[]> {
