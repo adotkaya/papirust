@@ -107,6 +107,8 @@ function getEpubSurfaceColors(
 }
 
 export function EpubReader({ doc, isActive = true }: EpubReaderProps) {
+  const isActiveRef = useRef(isActive);
+  isActiveRef.current = isActive;
   const appTheme = useWorkspaceStore((s) => s.theme);
   const readerSurface = useReaderStore((s) => s.readerSurface);
   const epubFontFamily = useReaderStore((s) => s.epubFontFamily);
@@ -158,6 +160,34 @@ export function EpubReader({ doc, isActive = true }: EpubReaderProps) {
   const pendingAnchorRef = useRef<string | null>(null);
   const progressTimerRef = useRef<number | null>(null);
   const handledJumpNonceRef = useRef<number | null>(null);
+  const lastScrollTopRef = useRef(0);
+
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const onScroll = () => {
+      if (isActiveRef.current) {
+        lastScrollTopRef.current = el.scrollTop;
+      }
+    };
+    el.addEventListener("scroll", onScroll, { passive: true });
+    return () => el.removeEventListener("scroll", onScroll);
+  }, []);
+
+  useEffect(() => {
+    if (!isActive) {
+      setPendingSelection(null);
+      return;
+    }
+    const el = scrollRef.current;
+    if (!el) return;
+    const rafId = window.requestAnimationFrame(() => {
+      if (el.scrollTop === 0 && lastScrollTopRef.current > 0) {
+        el.scrollTop = lastScrollTopRef.current;
+      }
+    });
+    return () => window.cancelAnimationFrame(rafId);
+  }, [isActive]);
 
   useEffect(() => {
     return () => {

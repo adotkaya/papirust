@@ -119,13 +119,27 @@ export default function App() {
           )}
 
           <main className="relative min-w-0 flex-1 overflow-hidden bg-[var(--bg-canvas)]">
-            <div className={activeTab?.type === "library" ? "h-full w-full" : "hidden"}>
+            <div
+              aria-hidden={activeTab?.type !== "library"}
+              inert={activeTab?.type !== "library" || undefined}
+              className={
+                activeTab?.type === "library"
+                  ? "absolute inset-0 z-10 visible"
+                  : "absolute inset-0 z-0 invisible pointer-events-none"
+              }
+            >
               <LibraryView />
             </div>
 
             {hasAnalyticsTab && (
               <div
-                className={activeTab?.type === "analytics" ? "h-full w-full" : "hidden"}
+                aria-hidden={activeTab?.type !== "analytics"}
+                inert={activeTab?.type !== "analytics" || undefined}
+                className={
+                  activeTab?.type === "analytics"
+                    ? "absolute inset-0 z-10 visible"
+                    : "absolute inset-0 z-0 invisible pointer-events-none"
+                }
               >
                 <AnalyticsView />
               </div>
@@ -134,7 +148,16 @@ export default function App() {
             {openDocTabs.map((tab) => {
               const isActive = tab.id === activeTab?.id;
               return (
-                <div key={tab.id} className={isActive ? "h-full w-full" : "hidden"}>
+                <div
+                  key={tab.id}
+                  aria-hidden={!isActive}
+                  inert={!isActive || undefined}
+                  className={
+                    isActive
+                      ? "absolute inset-0 z-10 visible"
+                      : "absolute inset-0 z-0 invisible pointer-events-none"
+                  }
+                >
                   <ErrorBoundary label="Reader">
                     <DocumentReader documentId={tab.documentId!} isActive={isActive} />
                   </ErrorBoundary>

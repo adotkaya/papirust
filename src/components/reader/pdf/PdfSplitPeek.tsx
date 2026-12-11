@@ -11,6 +11,7 @@ interface PdfSplitPeekProps {
   totalPages: number;
   surface: ReaderSurface;
   appTheme: "papyrus" | "obsidian";
+  isActive?: boolean;
   onChangePage: (page: number) => void;
   onJumpMain: (page: number) => void;
   onClose: () => void;
@@ -23,6 +24,7 @@ export function PdfSplitPeek({
   totalPages,
   surface,
   appTheme,
+  isActive = true,
   onChangePage,
   onJumpMain,
   onClose,
@@ -109,6 +111,7 @@ export function PdfSplitPeek({
           marginCrop={false}
           surface={surface}
           appTheme={appTheme}
+          isActive={isActive}
         />
       </div>
     </div>

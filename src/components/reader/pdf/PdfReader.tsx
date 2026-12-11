@@ -164,6 +164,9 @@ export function PdfReader({ doc, isActive = true }: PdfReaderProps) {
   const currentPageRef = useRef(1);
   const handledJumpNonceRef = useRef<number | null>(null);
   const programmaticScrollUntilRef = useRef(0);
+  const lastScrollTopRef = useRef(0);
+  const pdfViewModeRef = useRef(pdfViewMode);
+  pdfViewModeRef.current = pdfViewMode;
 
   const initialPage = useMemo(() => {
     if (!doc.lastLocation) return 1;
@@ -211,6 +214,51 @@ export function PdfReader({ doc, isActive = true }: PdfReaderProps) {
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
+
+  // Track scrollTop while active so tab switches never lose continuous scroll position.
+  useEffect(() => {
+    const el = viewportRef.current;
+    if (!el) return;
+    const onScroll = () => {
+      if (isActiveRef.current) {
+        lastScrollTopRef.current = el.scrollTop;
+      }
+    };
+    el.addEventListener("scroll", onScroll, { passive: true });
+    return () => el.removeEventListener("scroll", onScroll);
+  }, []);
+
+  // Re-sync viewport dimensions and scroll position when returning to this tab.
+  useEffect(() => {
+    if (!isActive) {
+      setPendingSelection(null);
+      return;
+    }
+    const el = viewportRef.current;
+    if (!el) return;
+
+    const w = Math.round(el.clientWidth);
+    const h = Math.round(el.clientHeight);
+    if (w >= 100 && h >= 100) {
+      setContainerSize((prev) =>
+        Math.abs(w - prev.width) > 16 || Math.abs(h - prev.height) > 16
+          ? { width: w, height: h }
+          : prev,
+      );
+    }
+
+    const rafId = window.requestAnimationFrame(() => {
+      if (
+        pdfViewModeRef.current === "continuous" &&
+        el.scrollTop === 0 &&
+        lastScrollTopRef.current > 0
+      ) {
+        programmaticScrollUntilRef.current = Date.now() + 250;
+        el.scrollTop = lastScrollTopRef.current;
+      }
+    });
+    return () => window.cancelAnimationFrame(rafId);
+  }, [isActive]);
 
   // Load PDF bytes, outline, bookmarks, and generate cover if missing.
   // Intentionally depends only on doc.id so progress/cover saves never reload the PDF.
@@ -1083,6 +1131,7 @@ export function PdfReader({ doc, isActive = true }: PdfReaderProps) {
                 marginCrop={pdfMarginCrop}
                 surface={readerSurface}
                 appTheme={appTheme}
+                isActive={isActive}
                 priority={PDF_PRIORITY_CURRENT}
                 highlights={highlights}
                 focusedHighlightId={focusedHighlightId}
@@ -1103,6 +1152,7 @@ export function PdfReader({ doc, isActive = true }: PdfReaderProps) {
               marginCrop={pdfMarginCrop}
               surface={readerSurface}
               appTheme={appTheme}
+              isActive={isActive}
               priority={PDF_PRIORITY_CURRENT}
               highlights={highlights}
               focusedHighlightId={focusedHighlightId}
@@ -1148,6 +1198,7 @@ export function PdfReader({ doc, isActive = true }: PdfReaderProps) {
                       marginCrop={pdfMarginCrop}
                       surface={readerSurface}
                       appTheme={appTheme}
+                      isActive={isActive}
                       priority={priority}
                       highlights={highlights}
                       focusedHighlightId={focusedHighlightId}
@@ -1175,6 +1226,7 @@ export function PdfReader({ doc, isActive = true }: PdfReaderProps) {
           totalPages={totalPages}
           surface={readerSurface}
           appTheme={appTheme}
+          isActive={isActive}
           onChangePage={(p) => setPinnedPage(doc.id, p)}
           onJumpMain={(p) => jumpToPage(p, true)}
           onClose={() => setPinnedPage(doc.id, null)}

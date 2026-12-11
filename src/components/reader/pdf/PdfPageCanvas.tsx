@@ -38,6 +38,7 @@ interface PdfPageCanvasProps {
   marginCrop: boolean;
   surface: ReaderSurface;
   appTheme: "papyrus" | "obsidian";
+  isActive?: boolean;
   priority?: number;
   highlights?: HighlightItem[];
   focusedHighlightId?: string | null;
@@ -72,6 +73,7 @@ export function PdfPageCanvas({
   marginCrop,
   surface,
   appTheme,
+  isActive = true,
   priority = PDF_PRIORITY_CURRENT,
   highlights = [],
   focusedHighlightId = null,
@@ -88,12 +90,14 @@ export function PdfPageCanvas({
     height: Math.round(792 * scale),
   });
   const [cropBox, setCropBox] = useState<CropBox | null>(null);
+  const [repaintNonce, setRepaintNonce] = useState(0);
   const [dragBox, setDragBox] = useState<{
     startX: number;
     startY: number;
     currX: number;
     currY: number;
   } | null>(null);
+  const wasActiveRef = useRef(isActive);
   const priorityRef = useRef(priority);
   priorityRef.current = priority;
   const queueHandleRef = useRef<{
@@ -104,6 +108,52 @@ export function PdfPageCanvas({
   useEffect(() => {
     queueHandleRef.current?.reprioritize(priority);
   }, [priority]);
+
+  // Repaint canvas when returning to a tab or restoring window visibility in WebKitGTK.
+  useEffect(() => {
+    let rafId: number | null = null;
+
+    const scheduleRepaint = () => {
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+      rafId = window.requestAnimationFrame(() => {
+        rafId = null;
+        const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+        const cacheKey = makePdfPageCacheKey(docId, pageNumber, scale, dpr, marginCrop);
+        const cached = getCachedPdfPage(cacheKey);
+        const canvas = canvasRef.current;
+        if (cached && canvas) {
+          const ctx = canvas.getContext("2d");
+          if (ctx) {
+            canvas.width = cached.canvas.width;
+            canvas.height = cached.canvas.height;
+            canvas.style.width = `${cached.cssWidth}px`;
+            canvas.style.height = `${cached.cssHeight}px`;
+            ctx.drawImage(cached.canvas, 0, 0);
+            return;
+          }
+        }
+        setRepaintNonce((n) => n + 1);
+      });
+    };
+
+    const wasActive = wasActiveRef.current;
+    wasActiveRef.current = isActive;
+    if (isActive && !wasActive) {
+      scheduleRepaint();
+    }
+
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "visible" && isActive) {
+        scheduleRepaint();
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
+
+    return () => {
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+    };
+  }, [docId, isActive, marginCrop, pageNumber, scale]);
 
   useEffect(() => {
     let cancelled = false;
@@ -273,7 +323,7 @@ export function PdfPageCanvas({
       renderTask?.cancel();
       textLayerInstance?.cancel();
     };
-  }, [docId, marginCrop, pageNumber, pdf, scale]);
+  }, [docId, marginCrop, pageNumber, pdf, repaintNonce, scale]);
 
   const filter = getSurfaceFilter(surface, appTheme);
 
