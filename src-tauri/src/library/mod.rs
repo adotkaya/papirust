@@ -679,6 +679,17 @@ pub fn get_document_by_id(db: &Database, id: &str) -> Result<Option<DocumentItem
     Ok(all.into_iter().find(|d| d.id == id))
 }
 
+struct ExistingDocumentFields {
+    title: String,
+    authors: String,
+    year: Option<i32>,
+    venue: Option<String>,
+    doi: Option<String>,
+    arxiv_id: Option<String>,
+    kind: String,
+    status: String,
+}
+
 pub fn update_document(
     db: &Database,
     id: &str,
@@ -688,55 +699,46 @@ pub fn update_document(
         let conn = db.conn()?;
         let now = Utc::now().to_rfc3339();
 
-        let existing: Option<(
-            String,
-            String,
-            Option<i32>,
-            Option<String>,
-            Option<String>,
-            Option<String>,
-            String,
-            String,
-        )> = conn
+        let existing = conn
             .query_row(
                 "SELECT title, authors, year, venue, doi, arxiv_id, kind, status FROM documents WHERE id = ?1",
                 params![id],
                 |row| {
-                    Ok((
-                        row.get(0)?,
-                        row.get(1)?,
-                        row.get(2)?,
-                        row.get(3)?,
-                        row.get(4)?,
-                        row.get(5)?,
-                        row.get(6)?,
-                        row.get(7)?,
-                    ))
+                    Ok(ExistingDocumentFields {
+                        title: row.get(0)?,
+                        authors: row.get(1)?,
+                        year: row.get(2)?,
+                        venue: row.get(3)?,
+                        doi: row.get(4)?,
+                        arxiv_id: row.get(5)?,
+                        kind: row.get(6)?,
+                        status: row.get(7)?,
+                    })
                 },
             )
             .optional()?;
 
-        let Some((title, authors, year, venue, doi, arxiv_id, kind, status)) = existing else {
+        let Some(current) = existing else {
             return Ok(None);
         };
 
-        let next_title = patch.title.clone().unwrap_or(title);
-        let next_authors = patch.authors.clone().unwrap_or(authors);
-        let next_year = patch.year.or(year);
-        let next_venue = patch.venue.clone().or(venue);
-        let next_doi = patch.doi.clone().or(doi);
-        let next_arxiv = patch.arxiv_id.clone().or(arxiv_id);
+        let next_title = patch.title.clone().unwrap_or(current.title);
+        let next_authors = patch.authors.clone().unwrap_or(current.authors);
+        let next_year = patch.year.or(current.year);
+        let next_venue = patch.venue.clone().or(current.venue);
+        let next_doi = patch.doi.clone().or(current.doi);
+        let next_arxiv = patch.arxiv_id.clone().or(current.arxiv_id);
         let next_kind = patch
             .kind
             .as_deref()
             .filter(|k| *k == "book" || *k == "paper")
-            .unwrap_or(&kind)
+            .unwrap_or(&current.kind)
             .to_string();
         let next_status = patch
             .status
             .as_deref()
             .filter(|s| matches!(*s, "unread" | "reading" | "finished" | "archived"))
-            .unwrap_or(&status)
+            .unwrap_or(&current.status)
             .to_string();
 
         conn.execute(
@@ -1158,7 +1160,7 @@ mod tests {
         let report = import_paths_in_folder_with_progress(
             &db,
             &covers_dir,
-            &[root_dir.clone()],
+            std::slice::from_ref(&root_dir),
             None,
             None,
             true,
@@ -1196,7 +1198,7 @@ mod tests {
         let second = import_paths_in_folder_with_progress(
             &db,
             &covers_dir,
-            &[root_dir.clone()],
+            std::slice::from_ref(&root_dir),
             None,
             None,
             true,
