@@ -50,8 +50,13 @@ import { useWorkspaceStore } from "../../../stores/useWorkspaceStore";
 import type { HighlightColor, NormalizedRect } from "../../../types/annotations";
 import type { DocumentItem } from "../../../types/library";
 import type { OutlineItem, ReaderSurface, SavedLocation } from "../../../types/reader";
+import { HighlightActionPopover } from "../HighlightActionPopover";
 import { HighlightToolbar } from "../HighlightToolbar";
-import { PdfPageCanvas, type PdfSelectionPayload } from "./PdfPageCanvas";
+import {
+  PdfPageCanvas,
+  type PdfHighlightClickPayload,
+  type PdfSelectionPayload,
+} from "./PdfPageCanvas";
 import { PdfSplitPeek } from "./PdfSplitPeek";
 
 interface PdfReaderProps {
@@ -145,12 +150,17 @@ export function PdfReader({ doc, isActive = true }: PdfReaderProps) {
   const [pendingSelection, setPendingSelection] = useState<PdfSelectionPayload | null>(
     null,
   );
+  const [activeHighlightPopover, setActiveHighlightPopover] =
+    useState<PdfHighlightClickPayload | null>(null);
+  const [editingAreaHighlightId, setEditingAreaHighlightId] = useState<string | null>(null);
 
   const highlights =
     useAnnotationStore((s) => s.highlightsByDoc[doc.id]) ?? EMPTY_HIGHLIGHTS;
   const focusedHighlightId = useAnnotationStore((s) => s.focusedHighlightId);
   const areaSelectMode = useAnnotationStore((s) => s.areaSelectMode);
   const addHighlight = useAnnotationStore((s) => s.addHighlight);
+  const editHighlight = useAnnotationStore((s) => s.editHighlight);
+  const removeHighlight = useAnnotationStore((s) => s.removeHighlight);
   const setFocusedHighlightId = useAnnotationStore((s) => s.setFocusedHighlightId);
   const toggleAreaSelectMode = useAnnotationStore((s) => s.toggleAreaSelectMode);
   const setAreaSelectMode = useAnnotationStore((s) => s.setAreaSelectMode);
@@ -230,6 +240,8 @@ export function PdfReader({ doc, isActive = true }: PdfReaderProps) {
   useEffect(() => {
     if (!isActive) {
       setPendingSelection(null);
+      setActiveHighlightPopover(null);
+      setEditingAreaHighlightId(null);
       return;
     }
     const el = viewportRef.current;
@@ -771,9 +783,13 @@ export function PdfReader({ doc, isActive = true }: PdfReaderProps) {
     }
   };
 
-  const handleCreateAreaHighlight = async (pageNumber: number, rect: NormalizedRect) => {
+  const handleCreateAreaHighlight = async (
+    pageNumber: number,
+    rect: NormalizedRect,
+    anchor: { x: number; y: number },
+  ) => {
     setAreaSelectMode(false);
-    await addHighlight({
+    const created = await addHighlight({
       documentId: doc.id,
       color: "amber",
       kind: "area",
@@ -782,17 +798,24 @@ export function PdfReader({ doc, isActive = true }: PdfReaderProps) {
       quoteText: `Figure / Area on p. ${pageNumber}`,
       noteMd: "",
     });
-    const ws = useWorkspaceStore.getState();
-    if (!ws.rightPaneOpen) ws.toggleRightPane();
-    ws.setRightPaneTab("highlights");
+    if (created) {
+      setActiveHighlightPopover({ highlightId: created.id, x: anchor.x, y: anchor.y });
+    }
   };
 
-  const handleSelectHighlight = (highlightId: string) => {
-    setFocusedHighlightId(highlightId);
-    const ws = useWorkspaceStore.getState();
-    if (!ws.rightPaneOpen) ws.toggleRightPane();
-    ws.setRightPaneTab("highlights");
+  const handleSelectHighlight = (payload: PdfHighlightClickPayload) => {
+    setFocusedHighlightId(payload.highlightId);
+    setActiveHighlightPopover(payload);
   };
+
+  const handleCommitAreaNote = (highlightId: string, noteMd: string) => {
+    setEditingAreaHighlightId(null);
+    void editHighlight(doc.id, highlightId, { noteMd });
+  };
+
+  const activePopoverHighlight = activeHighlightPopover
+    ? highlights.find((h) => h.id === activeHighlightPopover.highlightId) ?? null
+    : null;
 
   const visiblePages = useMemo(() => {
     if (totalPages <= 0) return [];
@@ -1117,10 +1140,17 @@ export function PdfReader({ doc, isActive = true }: PdfReaderProps) {
                 priority={PDF_PRIORITY_CURRENT}
                 highlights={highlights}
                 focusedHighlightId={focusedHighlightId}
+                editingHighlightId={editingAreaHighlightId}
                 areaSelectMode={areaSelectMode}
                 onTextSelection={setPendingSelection}
                 onCreateAreaHighlight={handleCreateAreaHighlight}
                 onSelectHighlight={handleSelectHighlight}
+                onStartEditAreaHighlight={(id) => {
+                  setActiveHighlightPopover(null);
+                  setEditingAreaHighlightId(id);
+                }}
+                onCommitAreaHighlightNote={handleCommitAreaNote}
+                onCancelEditAreaHighlight={() => setEditingAreaHighlightId(null)}
               />
             ))}
           </div>
@@ -1138,10 +1168,17 @@ export function PdfReader({ doc, isActive = true }: PdfReaderProps) {
               priority={PDF_PRIORITY_CURRENT}
               highlights={highlights}
               focusedHighlightId={focusedHighlightId}
+              editingHighlightId={editingAreaHighlightId}
               areaSelectMode={areaSelectMode}
               onTextSelection={setPendingSelection}
               onCreateAreaHighlight={handleCreateAreaHighlight}
               onSelectHighlight={handleSelectHighlight}
+              onStartEditAreaHighlight={(id) => {
+                setActiveHighlightPopover(null);
+                setEditingAreaHighlightId(id);
+              }}
+              onCommitAreaHighlightNote={handleCommitAreaNote}
+              onCancelEditAreaHighlight={() => setEditingAreaHighlightId(null)}
             />
           </div>
         ) : pdf ? (
@@ -1184,10 +1221,17 @@ export function PdfReader({ doc, isActive = true }: PdfReaderProps) {
                       priority={priority}
                       highlights={highlights}
                       focusedHighlightId={focusedHighlightId}
+                      editingHighlightId={editingAreaHighlightId}
                       areaSelectMode={areaSelectMode}
                       onTextSelection={setPendingSelection}
                       onCreateAreaHighlight={handleCreateAreaHighlight}
                       onSelectHighlight={handleSelectHighlight}
+                      onStartEditAreaHighlight={(id) => {
+                        setActiveHighlightPopover(null);
+                        setEditingAreaHighlightId(id);
+                      }}
+                      onCommitAreaHighlightNote={handleCommitAreaNote}
+                      onCancelEditAreaHighlight={() => setEditingAreaHighlightId(null)}
                     />
                   ) : (
                     <div className="h-full w-full rounded-sm border border-[var(--border-subtle)] bg-[var(--bg-surface)]/40" />
@@ -1222,6 +1266,39 @@ export function PdfReader({ doc, isActive = true }: PdfReaderProps) {
             void handleCommitTextHighlight(color, openNote)
           }
           onClose={() => setPendingSelection(null)}
+        />
+      )}
+      {activeHighlightPopover && activePopoverHighlight && (
+        <HighlightActionPopover
+          x={activeHighlightPopover.x}
+          y={activeHighlightPopover.y}
+          highlight={activePopoverHighlight}
+          onChangeColor={(color) =>
+            void editHighlight(doc.id, activePopoverHighlight.id, { color })
+          }
+          onEditInline={
+            activePopoverHighlight.kind === "area"
+              ? () => {
+                  const id = activePopoverHighlight.id;
+                  setActiveHighlightPopover(null);
+                  setEditingAreaHighlightId(id);
+                }
+              : undefined
+          }
+          onOpenInPane={() => {
+            setFocusedHighlightId(activePopoverHighlight.id);
+            setActiveHighlightPopover(null);
+            const ws = useWorkspaceStore.getState();
+            if (!ws.rightPaneOpen) ws.toggleRightPane();
+            ws.setRightPaneTab("highlights");
+          }}
+          onDelete={() => {
+            const id = activePopoverHighlight.id;
+            setActiveHighlightPopover(null);
+            if (editingAreaHighlightId === id) setEditingAreaHighlightId(null);
+            void removeHighlight(doc.id, id);
+          }}
+          onClose={() => setActiveHighlightPopover(null)}
         />
       )}
     </div>

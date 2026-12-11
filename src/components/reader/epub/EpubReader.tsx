@@ -36,6 +36,7 @@ import type {
   ReaderSurface,
   SavedLocation,
 } from "../../../types/reader";
+import { HighlightActionPopover } from "../HighlightActionPopover";
 import { HighlightToolbar } from "../HighlightToolbar";
 
 interface EpubReaderProps {
@@ -145,11 +146,18 @@ export function EpubReader({ doc, isActive = true }: EpubReaderProps) {
     anchorX: number;
     anchorY: number;
   } | null>(null);
+  const [activeHighlightPopover, setActiveHighlightPopover] = useState<{
+    highlightId: string;
+    x: number;
+    y: number;
+  } | null>(null);
 
   const highlights =
     useAnnotationStore((s) => s.highlightsByDoc[doc.id]) ?? EMPTY_HIGHLIGHTS;
   const focusedHighlightId = useAnnotationStore((s) => s.focusedHighlightId);
   const addHighlight = useAnnotationStore((s) => s.addHighlight);
+  const editHighlight = useAnnotationStore((s) => s.editHighlight);
+  const removeHighlight = useAnnotationStore((s) => s.removeHighlight);
   const setFocusedHighlightId = useAnnotationStore((s) => s.setFocusedHighlightId);
 
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -175,6 +183,7 @@ export function EpubReader({ doc, isActive = true }: EpubReaderProps) {
   useEffect(() => {
     if (!isActive) {
       setPendingSelection(null);
+      setActiveHighlightPopover(null);
       return;
     }
     const el = scrollRef.current;
@@ -627,10 +636,13 @@ export function EpubReader({ doc, isActive = true }: EpubReaderProps) {
     if (mark) {
       const hlId = mark.getAttribute("data-highlight-id");
       if (hlId) {
+        const rect = mark.getBoundingClientRect();
         setFocusedHighlightId(hlId);
-        const ws = useWorkspaceStore.getState();
-        if (!ws.rightPaneOpen) ws.toggleRightPane();
-        ws.setRightPaneTab("highlights");
+        setActiveHighlightPopover({
+          highlightId: hlId,
+          x: rect.left + rect.width / 2,
+          y: rect.top,
+        });
         return;
       }
     }
@@ -708,6 +720,14 @@ export function EpubReader({ doc, isActive = true }: EpubReaderProps) {
       : epubFontFamily === "mono"
         ? "var(--font-mono)"
         : "var(--font-sans)";
+
+  useEffect(() => {
+    setActiveHighlightPopover(null);
+  }, [currentSpineIndex]);
+
+  const activePopoverHighlight = activeHighlightPopover
+    ? highlights.find((h) => h.id === activeHighlightPopover.highlightId) ?? null
+    : null;
 
   return (
     <div className="flex h-full flex-col overflow-hidden bg-[var(--bg-canvas)]">
@@ -1004,6 +1024,29 @@ export function EpubReader({ doc, isActive = true }: EpubReaderProps) {
             void handleCommitHighlight(color, openNote)
           }
           onClose={() => setPendingSelection(null)}
+        />
+      )}
+      {activeHighlightPopover && activePopoverHighlight && (
+        <HighlightActionPopover
+          x={activeHighlightPopover.x}
+          y={activeHighlightPopover.y}
+          highlight={activePopoverHighlight}
+          onChangeColor={(color) =>
+            void editHighlight(doc.id, activePopoverHighlight.id, { color })
+          }
+          onOpenInPane={() => {
+            setFocusedHighlightId(activePopoverHighlight.id);
+            setActiveHighlightPopover(null);
+            const ws = useWorkspaceStore.getState();
+            if (!ws.rightPaneOpen) ws.toggleRightPane();
+            ws.setRightPaneTab("highlights");
+          }}
+          onDelete={() => {
+            const id = activePopoverHighlight.id;
+            setActiveHighlightPopover(null);
+            void removeHighlight(doc.id, id);
+          }}
+          onClose={() => setActiveHighlightPopover(null)}
         />
       )}
     </div>

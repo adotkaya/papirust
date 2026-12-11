@@ -30,6 +30,12 @@ export interface PdfSelectionPayload {
   anchorY: number;
 }
 
+export interface PdfHighlightClickPayload {
+  highlightId: string;
+  x: number;
+  y: number;
+}
+
 interface PdfPageCanvasProps {
   docId: string;
   pdf: PDFDocumentProxy;
@@ -42,10 +48,18 @@ interface PdfPageCanvasProps {
   priority?: number;
   highlights?: HighlightItem[];
   focusedHighlightId?: string | null;
+  editingHighlightId?: string | null;
   areaSelectMode?: boolean;
   onTextSelection?: (payload: PdfSelectionPayload) => void;
-  onCreateAreaHighlight?: (pageNumber: number, rect: NormalizedRect) => void;
-  onSelectHighlight?: (highlightId: string) => void;
+  onCreateAreaHighlight?: (
+    pageNumber: number,
+    rect: NormalizedRect,
+    anchor: { x: number; y: number },
+  ) => void;
+  onSelectHighlight?: (payload: PdfHighlightClickPayload) => void;
+  onStartEditAreaHighlight?: (highlightId: string) => void;
+  onCommitAreaHighlightNote?: (highlightId: string, noteMd: string) => void;
+  onCancelEditAreaHighlight?: () => void;
 }
 
 export function getSurfaceFilter(
@@ -77,10 +91,14 @@ export function PdfPageCanvas({
   priority = PDF_PRIORITY_CURRENT,
   highlights = [],
   focusedHighlightId = null,
+  editingHighlightId = null,
   areaSelectMode = false,
   onTextSelection,
   onCreateAreaHighlight,
   onSelectHighlight,
+  onStartEditAreaHighlight,
+  onCommitAreaHighlightNote,
+  onCancelEditAreaHighlight,
 }: PdfPageCanvasProps) {
   const pageLayerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -97,6 +115,8 @@ export function PdfPageCanvas({
     currX: number;
     currY: number;
   } | null>(null);
+  const [areaDraft, setAreaDraft] = useState("");
+  const areaCancelBlurRef = useRef(false);
   const wasActiveRef = useRef(isActive);
   const priorityRef = useRef(priority);
   priorityRef.current = priority;
@@ -333,6 +353,17 @@ export function PdfPageCanvas({
   const offsetY = cropBox ? -(size.height * cropBox.topPct) / 100 : 0;
 
   const pageHighlights = highlights.filter((h) => h.pageNumber === pageNumber);
+  const textHighlights = pageHighlights.filter((h) => h.kind !== "area");
+  const areaHighlights = pageHighlights.filter((h) => h.kind === "area");
+
+  useEffect(() => {
+    if (!editingHighlightId) return;
+    const target = areaHighlights.find((h) => h.id === editingHighlightId);
+    if (target) {
+      areaCancelBlurRef.current = false;
+      setAreaDraft(target.noteMd);
+    }
+  }, [areaHighlights, editingHighlightId]);
 
   const handleMouseUpText = () => {
     if (areaSelectMode || !onTextSelection) return;
@@ -408,12 +439,49 @@ export function PdfPageCanvas({
     const h = Math.abs(box.currY - box.startY);
     if (w < 14 || h < 14 || rect.width <= 0 || rect.height <= 0) return;
 
-    onCreateAreaHighlight(pageNumber, {
-      x: minX / rect.width,
-      y: minY / rect.height,
-      w: w / rect.width,
-      h: h / rect.height,
-    });
+    onCreateAreaHighlight(
+      pageNumber,
+      {
+        x: minX / rect.width,
+        y: minY / rect.height,
+        w: w / rect.width,
+        h: h / rect.height,
+      },
+      {
+        x: rect.left + minX + w / 2,
+        y: rect.top + minY,
+      },
+    );
+  };
+
+  const handlePageLayerClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (areaSelectMode || !onSelectHighlight || textHighlights.length === 0) return;
+    const sel = window.getSelection();
+    if (sel && !sel.isCollapsed) return;
+
+    const layerEl = pageLayerRef.current;
+    if (!layerEl) return;
+    const rect = layerEl.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+    const nx = (e.clientX - rect.left) / rect.width;
+    const ny = (e.clientY - rect.top) / rect.height;
+
+    for (const hl of textHighlights) {
+      let rects: NormalizedRect[] = [];
+      try {
+        const parsed = JSON.parse(hl.locationJson) as PdfHighlightLocation;
+        rects = parsed.rects ?? [];
+      } catch {
+        rects = [];
+      }
+      const hit = rects.some(
+        (r) => nx >= r.x && nx <= r.x + r.w && ny >= r.y && ny <= r.y + r.h,
+      );
+      if (hit) {
+        onSelectHighlight({ highlightId: hl.id, x: e.clientX, y: e.clientY });
+        return;
+      }
+    }
   };
 
   const previewRect = dragBox
@@ -436,6 +504,7 @@ export function PdfPageCanvas({
     >
       <div
         ref={pageLayerRef}
+        onClick={handlePageLayerClick}
         onMouseUp={handleMouseUpText}
         style={{
           width: `${size.width}px`,
@@ -446,9 +515,9 @@ export function PdfPageCanvas({
       >
         <canvas ref={canvasRef} style={{ filter }} className="block" />
 
-        {/* Saved highlight overlays */}
+        {/* Saved text highlight overlays */}
         <div className="pointer-events-none absolute inset-0 z-[1]">
-          {pageHighlights.map((hl) => {
+          {textHighlights.map((hl) => {
             let rects: NormalizedRect[] = [];
             try {
               const parsed = JSON.parse(hl.locationJson) as PdfHighlightLocation;
@@ -461,10 +530,6 @@ export function PdfPageCanvas({
             return rects.map((r, idx) => (
               <div
                 key={`${hl.id}-${idx}`}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onSelectHighlight?.(hl.id);
-                }}
                 style={{
                   left: `${r.x * 100}%`,
                   top: `${r.y * 100}%`,
@@ -472,15 +537,106 @@ export function PdfPageCanvas({
                   height: `${r.h * 100}%`,
                   backgroundColor: preset.cssVar,
                 }}
-                className={`pointer-events-auto absolute cursor-pointer rounded-[2px] transition-all ${
-                  hl.kind === "area" ? "border border-dashed border-[var(--accent)]" : ""
-                } ${focused ? "ring-2 ring-[var(--accent)]" : ""}`}
+                className={`absolute rounded-[2px] transition-all ${
+                  focused ? "ring-2 ring-[var(--accent)]" : ""
+                }`}
               />
             ));
           })}
         </div>
 
         <div ref={textLayerRef} className="pdf-text-layer" />
+
+        {/* Area / box highlight overlays (above text layer so clicks & inline typing work) */}
+        <div className="pointer-events-none absolute inset-0 z-[3]">
+          {areaHighlights.map((hl) => {
+            let box: NormalizedRect | null = null;
+            try {
+              const parsed = JSON.parse(hl.locationJson) as PdfHighlightLocation;
+              box = parsed.rects?.[0] ?? null;
+            } catch {
+              box = null;
+            }
+            if (!box) return null;
+
+            const preset = getHighlightPreset(hl.color);
+            const focused = focusedHighlightId === hl.id;
+            const isEditing = editingHighlightId === hl.id;
+            const hasNote = hl.noteMd.trim().length > 0;
+
+            return (
+              <div
+                key={hl.id}
+                onMouseDown={(e) => e.stopPropagation()}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  if (isEditing) return;
+                  const boxRect = e.currentTarget.getBoundingClientRect();
+                  onSelectHighlight?.({
+                    highlightId: hl.id,
+                    x: boxRect.left + boxRect.width / 2,
+                    y: boxRect.top,
+                  });
+                }}
+                onDoubleClick={(e) => {
+                  e.stopPropagation();
+                  if (!isEditing) {
+                    onStartEditAreaHighlight?.(hl.id);
+                  }
+                }}
+                style={{
+                  left: `${box.x * 100}%`,
+                  top: `${box.y * 100}%`,
+                  width: `${box.w * 100}%`,
+                  height: `${box.h * 100}%`,
+                  backgroundColor: preset.cssVar,
+                }}
+                className={`pointer-events-auto absolute rounded-[3px] transition-all ${
+                  isEditing
+                    ? "z-[4] border-2 border-[var(--accent)]"
+                    : hasNote
+                      ? "cursor-pointer border border-[var(--accent)]/65"
+                      : "cursor-pointer border border-dashed border-[var(--accent)]"
+                } ${focused && !isEditing ? "ring-2 ring-[var(--accent)]" : ""}`}
+              >
+                {isEditing ? (
+                  <textarea
+                    autoFocus
+                    value={areaDraft}
+                    placeholder="Write in box..."
+                    onChange={(e) => setAreaDraft(e.target.value)}
+                    onClick={(e) => e.stopPropagation()}
+                    onMouseDown={(e) => e.stopPropagation()}
+                    onKeyDown={(e) => {
+                      e.stopPropagation();
+                      if (e.key === "Escape") {
+                        e.preventDefault();
+                        areaCancelBlurRef.current = true;
+                        onCancelEditAreaHighlight?.();
+                      } else if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+                        e.preventDefault();
+                        areaCancelBlurRef.current = true;
+                        onCommitAreaHighlightNote?.(hl.id, areaDraft.trim());
+                      }
+                    }}
+                    onBlur={() => {
+                      if (areaCancelBlurRef.current) {
+                        areaCancelBlurRef.current = false;
+                        return;
+                      }
+                      onCommitAreaHighlightNote?.(hl.id, areaDraft.trim());
+                    }}
+                    className="h-full w-full resize-none bg-[var(--bg-canvas)]/95 p-1.5 text-[11px] leading-snug text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
+                  />
+                ) : hasNote ? (
+                  <div className="h-full w-full overflow-y-auto whitespace-pre-wrap break-words bg-[var(--bg-canvas)]/82 p-1.5 text-[11px] leading-snug text-[var(--text-primary)]">
+                    {hl.noteMd}
+                  </div>
+                ) : null}
+              </div>
+            );
+          })}
+        </div>
 
         {areaSelectMode && (
           <div
