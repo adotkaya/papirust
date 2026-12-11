@@ -2,7 +2,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
   ArrowRight,
-  Bookmark,
   ChevronLeft,
   ChevronRight,
   Loader2,
@@ -126,7 +125,6 @@ export function EpubReader({ doc, isActive = true }: EpubReaderProps) {
   const updateSession = useReaderStore((s) => s.updateSession);
   const setOutline = useReaderStore((s) => s.setOutline);
   const loadBookmarks = useReaderStore((s) => s.loadBookmarks);
-  const addBookmark = useReaderStore((s) => s.addBookmark);
   const pushJumpHistory = useReaderStore((s) => s.pushJumpHistory);
   const navigateHistory = useReaderStore((s) => s.navigateHistory);
 
@@ -893,23 +891,6 @@ export function EpubReader({ doc, isActive = true }: EpubReaderProps) {
               ))}
             </div>
           )}
-
-          <button
-            type="button"
-            title="Bookmark this position"
-            onClick={() => {
-              const ratio = getScrollRatio();
-              void addBookmark(
-                doc.id,
-                currentSpineIndex + 1,
-                JSON.stringify({ spineIndex: currentSpineIndex, scrollRatio: ratio }),
-                chapter?.title || `Chapter ${currentSpineIndex + 1}`,
-              );
-            }}
-            className="rounded p-1.5 text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
-          >
-            <Bookmark className="h-3.5 w-3.5" />
-          </button>
 
           <button
             type="button"

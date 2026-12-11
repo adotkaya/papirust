@@ -3,7 +3,6 @@ import type { PDFDocumentProxy } from "pdfjs-dist";
 import {
   ArrowLeft,
   ArrowRight,
-  Bookmark,
   ChevronLeft,
   ChevronRight,
   Columns2,
@@ -126,7 +125,6 @@ export function PdfReader({ doc, isActive = true }: PdfReaderProps) {
   const updateSession = useReaderStore((s) => s.updateSession);
   const setOutline = useReaderStore((s) => s.setOutline);
   const loadBookmarks = useReaderStore((s) => s.loadBookmarks);
-  const addBookmark = useReaderStore((s) => s.addBookmark);
   const pushJumpHistory = useReaderStore((s) => s.pushJumpHistory);
   const navigateHistory = useReaderStore((s) => s.navigateHistory);
   const setPinnedPage = useReaderStore((s) => s.setPinnedPage);
@@ -941,7 +939,7 @@ export function PdfReader({ doc, isActive = true }: PdfReaderProps) {
           </button>
         </div>
 
-        {/* Right: Area Highlight, Margin Crop, Pin Peek, Surface, Bookmark, Search */}
+        {/* Right: Area Highlight, Margin Crop, Pin Peek, Surface, Search */}
         <div className="relative flex items-center gap-1">
           <button
             type="button"
@@ -1017,22 +1015,6 @@ export function PdfReader({ doc, isActive = true }: PdfReaderProps) {
               ))}
             </div>
           )}
-
-          <button
-            type="button"
-            title="Bookmark this page"
-            onClick={() =>
-              void addBookmark(
-                doc.id,
-                currentPage,
-                JSON.stringify({ page: currentPage }),
-                `Page ${currentPage}`,
-              )
-            }
-            className="rounded p-1.5 text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
-          >
-            <Bookmark className="h-3.5 w-3.5" />
-          </button>
 
           <button
             type="button"
