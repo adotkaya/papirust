@@ -663,25 +663,31 @@ export function PdfReader({ doc, isActive = true }: PdfReaderProps) {
     };
 
     const onKeyDown = (e: KeyboardEvent) => {
+      if (
+        useWorkspaceStore.getState().commandPaletteOpen ||
+        Boolean(useLibraryStore.getState().editingDocumentId)
+      ) {
+        return;
+      }
       const mod = e.ctrlKey || e.metaKey;
       if (mod) {
         const key = e.key.toLowerCase();
-        if (key === "f") {
+        if (key === "f" || e.code === "KeyF") {
           e.preventDefault();
           setSearchOpen((v) => !v);
           return;
         }
-        if (e.key === "=" || e.key === "+" || e.code === "NumpadAdd") {
+        if (e.key === "=" || e.key === "+" || e.code === "Equal" || e.code === "NumpadAdd") {
           e.preventDefault();
           setPdfScale(effectiveScale + 0.15);
           return;
         }
-        if (e.key === "-" || e.key === "_" || e.code === "NumpadSubtract") {
+        if (e.key === "-" || e.key === "_" || e.code === "Minus" || e.code === "NumpadSubtract") {
           e.preventDefault();
           setPdfScale(effectiveScale - 0.15);
           return;
         }
-        if (e.key === "0" || e.code === "Numpad0") {
+        if (e.key === "0" || e.code === "Digit0" || e.code === "Numpad0") {
           e.preventDefault();
           setPdfZoomMode("fit-width");
           return;
@@ -1092,6 +1098,12 @@ export function PdfReader({ doc, isActive = true }: PdfReaderProps) {
               autoFocus
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Escape") {
+                  e.preventDefault();
+                  setSearchOpen(false);
+                }
+              }}
               placeholder="Find in PDF..."
               className="w-64 bg-transparent text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
             />

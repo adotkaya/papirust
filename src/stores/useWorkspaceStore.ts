@@ -68,6 +68,7 @@ interface WorkspaceState {
   setTheme: (theme: ThemeMode) => void;
   toggleTheme: () => void;
   openTab: (tab: WorkspaceTab) => void;
+  updateTabTitle: (id: string, title: string) => void;
   openAnalyticsTab: () => void;
   closeTab: (id: string) => void;
   setActiveTab: (id: string) => void;
@@ -154,6 +155,12 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
       return;
     }
     set({ tabs: [...tabs, tab], activeTabId: tab.id });
+  },
+
+  updateTabTitle: (id, title) => {
+    set((state) => ({
+      tabs: state.tabs.map((t) => (t.id === id ? { ...t, title } : t)),
+    }));
   },
 
   openAnalyticsTab: () => {

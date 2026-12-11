@@ -141,7 +141,7 @@ export default function App() {
                     : "absolute inset-0 z-0 invisible pointer-events-none"
                 }
               >
-                <AnalyticsView />
+                <AnalyticsView isActive={activeTab?.type === "analytics"} />
               </div>
             )}
 

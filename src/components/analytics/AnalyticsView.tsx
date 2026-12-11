@@ -70,7 +70,7 @@ function heatmapOpacity(seconds: number): number {
   return 1;
 }
 
-export function AnalyticsView() {
+export function AnalyticsView({ isActive = true }: { isActive?: boolean }) {
   const dashboard = useAnalyticsStore((s) => s.dashboard);
   const loading = useAnalyticsStore((s) => s.loading);
   const sectionTimingsByDoc = useAnalyticsStore((s) => s.sectionTimingsByDoc);
@@ -84,8 +84,10 @@ export function AnalyticsView() {
   const [expandedDocId, setExpandedDocId] = useState<string | null>(null);
 
   useEffect(() => {
-    void loadDashboard();
-  }, [loadDashboard]);
+    if (isActive) {
+      void loadDashboard();
+    }
+  }, [isActive, loadDashboard]);
 
   const heatmapCols = useMemo(
     () => buildHeatmapColumns(dashboard?.dailyHeatmap ?? []),

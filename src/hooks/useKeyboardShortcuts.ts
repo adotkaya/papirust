@@ -26,13 +26,13 @@ export function useKeyboardShortcuts() {
 
       const key = event.key.toLowerCase();
 
-      if (key === "k") {
+      if (key === "k" || event.code === "KeyK") {
         event.preventDefault();
         state.setCommandPaletteOpen(!state.commandPaletteOpen);
         return;
       }
 
-      if (key === "\\") {
+      if (event.code === "Backslash" || key === "\\" || key === "|") {
         event.preventDefault();
         if (event.shiftKey) {
           state.toggleRightPane();
@@ -42,7 +42,7 @@ export function useKeyboardShortcuts() {
         return;
       }
 
-      if (key === "w" && !event.shiftKey) {
+      if ((key === "w" || event.code === "KeyW") && !event.shiftKey) {
         event.preventDefault();
         state.closeTab(state.activeTabId);
         return;
@@ -54,7 +54,7 @@ export function useKeyboardShortcuts() {
         return;
       }
 
-      if (key === "t" && event.shiftKey) {
+      if ((key === "t" || event.code === "KeyT") && event.shiftKey) {
         event.preventDefault();
         state.toggleTheme();
       }

@@ -252,6 +252,9 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
 
   updateDocument: async (id, patch) => {
     const updated = await updateDocument(id, patch);
+    if (updated) {
+      useWorkspaceStore.getState().updateTabTitle(`doc-${id}`, updated.title);
+    }
     await get().refreshDocuments();
     return updated;
   },
