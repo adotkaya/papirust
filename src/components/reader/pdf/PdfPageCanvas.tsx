@@ -355,15 +355,19 @@ export function PdfPageCanvas({
   const pageHighlights = highlights.filter((h) => h.pageNumber === pageNumber);
   const textHighlights = pageHighlights.filter((h) => h.kind !== "area");
   const areaHighlights = pageHighlights.filter((h) => h.kind === "area");
+  const highlightsRef = useRef(highlights);
+  highlightsRef.current = highlights;
 
   useEffect(() => {
     if (!editingHighlightId) return;
-    const target = areaHighlights.find((h) => h.id === editingHighlightId);
+    const target = highlightsRef.current.find(
+      (h) => h.id === editingHighlightId && h.kind === "area" && h.pageNumber === pageNumber,
+    );
     if (target) {
       areaCancelBlurRef.current = false;
       setAreaDraft(target.noteMd);
     }
-  }, [areaHighlights, editingHighlightId]);
+  }, [editingHighlightId, pageNumber]);
 
   const handleMouseUpText = () => {
     if (areaSelectMode || !onTextSelection) return;
