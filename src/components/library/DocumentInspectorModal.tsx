@@ -40,6 +40,17 @@ export function DocumentInspectorModal() {
     setStatus(doc.status);
   }, [doc]);
 
+  useEffect(() => {
+    if (!doc) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !saving) {
+        setEditingDocumentId(null);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [doc, saving, setEditingDocumentId]);
+
   if (!doc) return null;
 
   const handleSave = async (e: React.FormEvent) => {

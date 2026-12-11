@@ -169,6 +169,29 @@ export function EpubReader({ doc, isActive = true }: EpubReaderProps) {
   const lastScrollTopRef = useRef(0);
 
   useEffect(() => {
+    if (!typoOpen && !surfaceOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setTypoOpen(false);
+        setSurfaceOpen(false);
+      }
+    };
+    const onMouseDown = (e: MouseEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (!target?.closest("[data-epub-toolbar-menu]")) {
+        setTypoOpen(false);
+        setSurfaceOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("mousedown", onMouseDown);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("mousedown", onMouseDown);
+    };
+  }, [surfaceOpen, typoOpen]);
+
+  useEffect(() => {
     const el = scrollRef.current;
     if (!el) return;
     const onScroll = () => {
@@ -782,7 +805,7 @@ export function EpubReader({ doc, isActive = true }: EpubReaderProps) {
           {chapter?.title ?? doc.title}
         </div>
 
-        <div className="relative flex items-center gap-1">
+        <div data-epub-toolbar-menu className="relative flex items-center gap-1">
           <button
             type="button"
             title="Typography settings"

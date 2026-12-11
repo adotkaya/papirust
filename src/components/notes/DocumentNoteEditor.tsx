@@ -33,27 +33,74 @@ export function DocumentNoteEditor({ documentId }: { documentId: string }) {
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const timerRef = useRef<number | null>(null);
-  const loadedDocRef = useRef<string | null>(null);
+  const hydratedDocRef = useRef<string | null>(null);
+  const dirtyRef = useRef(false);
+  const latestDraftRef = useRef("");
+  const saveSeqRef = useRef(0);
+  const activeDocIdRef = useRef(documentId);
+  activeDocIdRef.current = documentId;
 
   useEffect(() => {
-    if (loadedDocRef.current !== documentId || note !== undefined) {
-      loadedDocRef.current = documentId;
-      setDraft(note?.contentMd ?? "");
+    // Flush any pending save for the previous document before switching.
+    if (timerRef.current) {
+      window.clearTimeout(timerRef.current);
+      timerRef.current = null;
+      if (hydratedDocRef.current && dirtyRef.current) {
+        void saveNote(hydratedDocRef.current, latestDraftRef.current);
+      }
+    }
+    hydratedDocRef.current = null;
+    dirtyRef.current = false;
+    const initial = note?.contentMd ?? "";
+    latestDraftRef.current = initial;
+    setDraft(initial);
+    if (note !== undefined) {
+      hydratedDocRef.current = documentId;
+    }
+    setSaveState("saved");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [documentId]);
+
+  useEffect(() => {
+    if (
+      note !== undefined &&
+      hydratedDocRef.current !== documentId &&
+      !dirtyRef.current
+    ) {
+      hydratedDocRef.current = documentId;
+      latestDraftRef.current = note.contentMd;
+      setDraft(note.contentMd);
       setSaveState("saved");
     }
   }, [documentId, note]);
 
   useEffect(() => {
     return () => {
-      if (timerRef.current) window.clearTimeout(timerRef.current);
+      if (timerRef.current) {
+        window.clearTimeout(timerRef.current);
+        timerRef.current = null;
+        if (dirtyRef.current) {
+          void saveNote(activeDocIdRef.current, latestDraftRef.current);
+        }
+      }
     };
-  }, []);
+  }, [saveNote]);
 
   const scheduleSave = (nextContent: string) => {
+    dirtyRef.current = true;
+    latestDraftRef.current = nextContent;
     setSaveState("saving");
     if (timerRef.current) window.clearTimeout(timerRef.current);
+    const seq = ++saveSeqRef.current;
+    const targetDocId = documentId;
     timerRef.current = window.setTimeout(() => {
-      void saveNote(documentId, nextContent).then(() => setSaveState("saved"));
+      timerRef.current = null;
+      void saveNote(targetDocId, nextContent).then(() => {
+        if (saveSeqRef.current === seq) {
+          dirtyRef.current = false;
+          setSaveState("saved");
+        }
+      });
     }, 500);
   };
 

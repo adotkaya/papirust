@@ -175,6 +175,26 @@ export function PdfReader({ doc, isActive = true }: PdfReaderProps) {
   const lastScrollTopRef = useRef(0);
   const pdfViewModeRef = useRef(pdfViewMode);
   pdfViewModeRef.current = pdfViewMode;
+  const surfaceMenuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!surfaceMenuOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setSurfaceMenuOpen(false);
+    };
+    const onMouseDown = (e: MouseEvent) => {
+      const target = e.target as Node | null;
+      if (target && !surfaceMenuRef.current?.contains(target)) {
+        setSurfaceMenuOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("mousedown", onMouseDown);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("mousedown", onMouseDown);
+    };
+  }, [surfaceMenuOpen]);
 
   const initialPage = useMemo(() => {
     if (!doc.lastLocation) return 1;
@@ -310,6 +330,7 @@ export function PdfReader({ doc, isActive = true }: PdfReaderProps) {
 
         const firstPage = await loadedDoc.getPage(1);
         const vp = firstPage.getViewport({ scale: 1 });
+        firstPage.cleanup();
         if (!cancelled) {
           setBasePageSize({ width: vp.width, height: vp.height });
         }
@@ -736,13 +757,17 @@ export function PdfReader({ doc, isActive = true }: PdfReaderProps) {
       const hits: number[] = [];
       for (let p = 1; p <= pdf.numPages; p += 1) {
         const page = await pdf.getPage(p);
-        const content = await page.getTextContent();
-        const text = content.items
-          .map((item) => ("str" in item ? item.str : ""))
-          .join(" ")
-          .toLowerCase();
-        if (text.includes(needle)) {
-          hits.push(p);
+        try {
+          const content = await page.getTextContent();
+          const text = content.items
+            .map((item) => ("str" in item ? item.str : ""))
+            .join(" ")
+            .toLowerCase();
+          if (text.includes(needle)) {
+            hits.push(p);
+          }
+        } finally {
+          page.cleanup();
         }
       }
       setSearchMatches(hits);
@@ -1005,39 +1030,41 @@ export function PdfReader({ doc, isActive = true }: PdfReaderProps) {
             <Pin className="h-3.5 w-3.5" />
           </button>
 
-          <button
-            type="button"
-            title="Paper surface theme"
-            onClick={() => setSurfaceMenuOpen((v) => !v)}
-            className="rounded p-1.5 text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
-          >
-            <Palette className="h-3.5 w-3.5" />
-          </button>
-
-          {surfaceMenuOpen && (
-            <div
-              style={{ boxShadow: "var(--shadow-soft)" }}
-              className="absolute right-0 top-9 z-30 w-36 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] p-1"
+          <div ref={surfaceMenuRef} className="relative">
+            <button
+              type="button"
+              title="Paper surface theme"
+              onClick={() => setSurfaceMenuOpen((v) => !v)}
+              className="rounded p-1.5 text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
             >
-              {SURFACES.map((s) => (
-                <button
-                  key={s.id}
-                  type="button"
-                  onClick={() => {
-                    setReaderSurface(s.id);
-                    setSurfaceMenuOpen(false);
-                  }}
-                  className={`flex w-full items-center justify-between rounded px-2.5 py-1.5 text-left text-xs ${
-                    readerSurface === s.id
-                      ? "bg-[var(--accent-soft)] font-medium text-[var(--accent)]"
-                      : "text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
-                  }`}
-                >
-                  <span>{s.label}</span>
-                </button>
-              ))}
-            </div>
-          )}
+              <Palette className="h-3.5 w-3.5" />
+            </button>
+
+            {surfaceMenuOpen && (
+              <div
+                style={{ boxShadow: "var(--shadow-soft)" }}
+                className="absolute right-0 top-9 z-30 w-36 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] p-1"
+              >
+                {SURFACES.map((s) => (
+                  <button
+                    key={s.id}
+                    type="button"
+                    onClick={() => {
+                      setReaderSurface(s.id);
+                      setSurfaceMenuOpen(false);
+                    }}
+                    className={`flex w-full items-center justify-between rounded px-2.5 py-1.5 text-left text-xs ${
+                      readerSurface === s.id
+                        ? "bg-[var(--accent-soft)] font-medium text-[var(--accent)]"
+                        : "text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                    }`}
+                  >
+                    <span>{s.label}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
 
           <button
             type="button"
