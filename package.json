@@ -7,7 +7,9 @@
     "dev": "vite",
     "build": "tsc && vite build",
     "preview": "vite preview",
-    "tauri": "tauri"
+    "tauri": "tauri",
+    "app:update": "bash scripts/update-local.sh",
+    "clean:debug": "rm -rf src-tauri/target/debug"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.4.0",
