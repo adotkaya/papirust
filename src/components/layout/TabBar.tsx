@@ -38,8 +38,12 @@ export function TabBar() {
   const timerStatus = useAnalyticsStore((s) => s.timerStatus);
 
   const formatSessionTimer = (secs: number) => {
-    const mins = Math.floor(secs / 60);
+    const hrs = Math.floor(secs / 3600);
+    const mins = Math.floor((secs % 3600) / 60);
     const rem = secs % 60;
+    if (hrs > 0) {
+      return `${hrs}h ${String(mins).padStart(2, "0")}m ${String(rem).padStart(2, "0")}s`;
+    }
     return `${mins}m ${String(rem).padStart(2, "0")}s`;
   };
 
@@ -104,7 +108,7 @@ export function TabBar() {
             title={
               timerStatus === "paused"
                 ? "Reading timer paused (idle or unfocused) — click to view Analytics"
-                : "Active reading session — click to view Analytics"
+                : "Total active reading time for this file — click to view Analytics"
             }
             className="flex h-7 items-center gap-1.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/70 px-2 text-[11px] font-mono-metrics text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)]"
           >

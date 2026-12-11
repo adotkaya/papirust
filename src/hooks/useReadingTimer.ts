@@ -25,6 +25,7 @@ export function useReadingTimer() {
   );
   const pendingSecondsRef = useRef<number>(0);
   const sessionSecondsRef = useRef<number>(0);
+  const elapsedByDocRef = useRef<Record<string, number>>({});
   const lastSectionPosRef = useRef<number | null>(null);
   const pagesCoveredRef = useRef<number>(0);
 
@@ -72,15 +73,24 @@ export function useReadingTimer() {
       return;
     }
 
+    const doc = useLibraryStore
+      .getState()
+      .documents.find((d) => d.id === activeDocId);
+    const initialSeconds = Math.max(
+      doc?.totalActiveSeconds ?? 0,
+      elapsedByDocRef.current[activeDocId] ?? 0,
+    );
+
     pendingSecondsRef.current = 0;
-    sessionSecondsRef.current = 0;
+    sessionSecondsRef.current = initialSeconds;
+    elapsedByDocRef.current[activeDocId] = initialSeconds;
     lastSectionPosRef.current = null;
     pagesCoveredRef.current = 0;
     lastActivityRef.current = Date.now();
 
     useAnalyticsStore.getState().setTimerState({
       activeDocId,
-      sessionSeconds: 0,
+      sessionSeconds: initialSeconds,
       timerStatus: "active",
     });
 
@@ -113,6 +123,10 @@ export function useReadingTimer() {
         sectionLabel,
       }).then((updatedTotal) => {
         if (updatedTotal > 0) {
+          elapsedByDocRef.current[docId] = Math.max(
+            elapsedByDocRef.current[docId] ?? 0,
+            updatedTotal,
+          );
           useLibraryStore
             .getState()
             .patchDocumentLocal(docId, { totalActiveSeconds: updatedTotal });
@@ -148,6 +162,7 @@ export function useReadingTimer() {
 
       pendingSecondsRef.current += 1;
       sessionSecondsRef.current += 1;
+      elapsedByDocRef.current[activeDocId] = sessionSecondsRef.current;
 
       useAnalyticsStore.getState().setTimerState({
         timerStatus: "active",
