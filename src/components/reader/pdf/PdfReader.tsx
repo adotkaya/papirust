@@ -13,6 +13,7 @@ import {
   Palette,
   Pin,
   Rows3,
+  ScanLine,
   Search,
   X,
   ZoomIn,
@@ -44,6 +45,7 @@ import {
   EMPTY_HIGHLIGHTS,
   useAnnotationStore,
 } from "../../../stores/useAnnotationStore";
+import { useAnalyticsStore } from "../../../stores/useAnalyticsStore";
 import { useLibraryStore } from "../../../stores/useLibraryStore";
 import { useReaderStore } from "../../../stores/useReaderStore";
 import { useWorkspaceStore } from "../../../stores/useWorkspaceStore";
@@ -141,6 +143,9 @@ export function PdfReader({ doc, isActive = true }: PdfReaderProps) {
   const [containerSize, setContainerSize] = useState({ width: 900, height: 700 });
   const [pageInput, setPageInput] = useState("1");
   const [surfaceMenuOpen, setSurfaceMenuOpen] = useState(false);
+  const [readingRuler, setReadingRuler] = useState(false);
+  const [rulerY, setRulerY] = useState<number | null>(null);
+  const dashboard = useAnalyticsStore((s) => s.dashboard);
 
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
@@ -859,6 +864,20 @@ export function PdfReader({ doc, isActive = true }: PdfReaderProps) {
   }, [currentPage, pdfViewMode, totalPages]);
 
   const approxPageHeight = Math.round(basePageSize.height * effectiveScale);
+  const progressPct = totalPages > 0 ? Math.min(100, (currentPage / totalPages) * 100) : 0;
+
+  const remainingLabel = useMemo(() => {
+    if (totalPages <= 0 || currentPage >= totalPages) return null;
+    const remainingPages = totalPages - currentPage;
+    const docPace = dashboard?.documents.find((d) => d.documentId === doc.id)?.pagesPerHour;
+    const pace = docPace && docPace > 0 ? docPace : dashboard?.overallPagesPerHour;
+    const effectivePace = pace && pace > 0 ? pace : 20;
+    const mins = Math.max(1, Math.round((remainingPages / effectivePace) * 60));
+    if (mins < 60) return `~${mins}m left`;
+    const hrs = Math.floor(mins / 60);
+    const rem = mins % 60;
+    return rem > 0 ? `~${hrs}h ${rem}m left` : `~${hrs}h left`;
+  }, [currentPage, dashboard, doc.id, totalPages]);
 
   return (
     <div className="flex h-full flex-col overflow-hidden bg-[var(--bg-canvas)]">
@@ -991,6 +1010,12 @@ export function PdfReader({ doc, isActive = true }: PdfReaderProps) {
           >
             {pdfZoomMode === "fit-page" ? "Fit Page" : "Fit Width"}
           </button>
+
+          {remainingLabel && (
+            <span className="hidden pl-1 font-mono-metrics text-[11px] text-[var(--text-muted)] lg:inline">
+              {remainingLabel}
+            </span>
+          )}
         </div>
 
         {/* Right: Area Highlight, Margin Crop, Pin Peek, Surface, Search */}
@@ -1006,6 +1031,22 @@ export function PdfReader({ doc, isActive = true }: PdfReaderProps) {
             }`}
           >
             <Highlighter className="h-3.5 w-3.5" />
+          </button>
+
+          <button
+            type="button"
+            title="Toggle reading ruler"
+            onClick={() => {
+              setReadingRuler((v) => !v);
+              setRulerY(null);
+            }}
+            className={`rounded p-1.5 transition-colors ${
+              readingRuler
+                ? "bg-[var(--accent-soft)] text-[var(--accent)]"
+                : "text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
+            }`}
+          >
+            <ScanLine className="h-3.5 w-3.5" />
           </button>
 
           <button
@@ -1148,7 +1189,32 @@ export function PdfReader({ doc, isActive = true }: PdfReaderProps) {
         </form>
       )}
 
+      {/* Subtle 2px reading progress bar */}
+      <div className="h-[2px] w-full shrink-0 bg-[var(--border-subtle)]/50">
+        <div
+          className="h-full bg-[var(--accent)] transition-all duration-200"
+          style={{ width: `${progressPct}%` }}
+        />
+      </div>
+
       {/* Main PDF Viewport */}
+      <div
+        onMouseMove={(e) => {
+          if (!readingRuler) return;
+          const rect = e.currentTarget.getBoundingClientRect();
+          setRulerY(e.clientY - rect.top);
+        }}
+        onMouseLeave={() => {
+          if (readingRuler) setRulerY(null);
+        }}
+        className="relative flex flex-1 flex-col overflow-hidden"
+      >
+      {readingRuler && rulerY !== null && (
+        <div
+          style={{ top: `${rulerY}px` }}
+          className="pointer-events-none absolute inset-x-0 z-20 h-7 -translate-y-1/2 border-y border-[var(--accent)]/25 bg-[var(--accent)]/[0.06]"
+        />
+      )}
       <div
         ref={viewportRef}
         tabIndex={-1}
@@ -1280,6 +1346,7 @@ export function PdfReader({ doc, isActive = true }: PdfReaderProps) {
             })}
           </div>
         ) : null}
+      </div>
       </div>
 
       {/* Pinned Reference / Split Peek */}

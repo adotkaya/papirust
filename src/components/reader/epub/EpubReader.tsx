@@ -8,6 +8,7 @@ import {
   ChevronRight,
   Loader2,
   Palette,
+  ScanLine,
   Search,
   Type,
   X,
@@ -170,6 +171,9 @@ export function EpubReader({ doc, isActive = true }: EpubReaderProps) {
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [matchCount, setMatchCount] = useState(0);
+  const [readingRuler, setReadingRuler] = useState(false);
+  const [rulerY, setRulerY] = useState<number | null>(null);
+  const [chapterScrollRatio, setChapterScrollRatio] = useState(0);
   const [pendingSelection, setPendingSelection] = useState<{
     quote: string;
     prefix: string;
@@ -411,6 +415,7 @@ export function EpubReader({ doc, isActive = true }: EpubReaderProps) {
           pendingAnchorRef.current = null;
           if (anchor && scrollToAnchor(anchor)) {
             pendingScrollRatioRef.current = null;
+            setChapterScrollRatio(getScrollRatio());
             return;
           }
           const el = scrollRef.current;
@@ -419,6 +424,7 @@ export function EpubReader({ doc, isActive = true }: EpubReaderProps) {
           pendingScrollRatioRef.current = null;
           const maxScroll = Math.max(0, el.scrollHeight - el.clientHeight);
           el.scrollTop = Math.round(maxScroll * targetRatio);
+          setChapterScrollRatio(targetRatio);
         });
       } catch (err) {
         if (!cancelled) {
@@ -815,6 +821,20 @@ export function EpubReader({ doc, isActive = true }: EpubReaderProps) {
     ? highlights.find((h) => h.id === activeHighlightPopover.highlightId) ?? null
     : null;
 
+  const epubProgressPct =
+    totalChapters > 0
+      ? Math.min(100, ((currentSpineIndex + chapterScrollRatio) / totalChapters) * 100)
+      : 0;
+
+  const remainingLabel = useMemo(() => {
+    if (!chapter?.html) return null;
+    const plain = chapter.html.replace(/<[^>]+>/g, " ").trim();
+    if (!plain) return null;
+    const words = plain.split(/\s+/).length;
+    const mins = Math.ceil((words * Math.max(0, 1 - chapterScrollRatio)) / 220);
+    return mins > 0 ? `~${mins}m left in ch.` : null;
+  }, [chapter?.html, chapterScrollRatio]);
+
   return (
     <div className="flex h-full flex-col overflow-hidden bg-[var(--bg-canvas)]">
       {/* Calm EPUB Toolbar */}
@@ -864,8 +884,13 @@ export function EpubReader({ doc, isActive = true }: EpubReaderProps) {
           </button>
         </div>
 
-        <div className="hidden max-w-xs truncate text-xs font-medium text-[var(--text-secondary)] md:block font-serif-reader">
-          {chapter?.title ?? doc.title}
+        <div className="hidden max-w-xs items-center gap-2 truncate text-xs font-medium text-[var(--text-secondary)] md:flex font-serif-reader">
+          <span className="truncate">{chapter?.title ?? doc.title}</span>
+          {remainingLabel && (
+            <span className="shrink-0 font-mono-metrics text-[10px] font-normal text-[var(--text-muted)]">
+              {remainingLabel}
+            </span>
+          )}
         </div>
 
         <div data-epub-toolbar-menu className="relative flex items-center gap-1">
@@ -1000,6 +1025,22 @@ export function EpubReader({ doc, isActive = true }: EpubReaderProps) {
 
           <button
             type="button"
+            title="Toggle reading ruler"
+            onClick={() => {
+              setReadingRuler((v) => !v);
+              setRulerY(null);
+            }}
+            className={`rounded p-1.5 transition-colors ${
+              readingRuler
+                ? "bg-[var(--accent-soft)] text-[var(--accent)]"
+                : "text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
+            }`}
+          >
+            <ScanLine className="h-3.5 w-3.5" />
+          </button>
+
+          <button
+            type="button"
             title="Scroll to top of chapter"
             onClick={scrollToTop}
             className="rounded p-1.5 text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
@@ -1053,12 +1094,38 @@ export function EpubReader({ doc, isActive = true }: EpubReaderProps) {
         </div>
       )}
 
+      {/* Subtle 2px reading progress bar */}
+      <div className="h-[2px] w-full shrink-0 bg-[var(--border-subtle)]/50">
+        <div
+          className="h-full bg-[var(--accent)] transition-all duration-200"
+          style={{ width: `${epubProgressPct}%` }}
+        />
+      </div>
+
       {/* Reflowable Reading Surface */}
+      <div
+        onMouseMove={(e) => {
+          if (!readingRuler) return;
+          const rect = e.currentTarget.getBoundingClientRect();
+          setRulerY(e.clientY - rect.top);
+        }}
+        onMouseLeave={() => {
+          if (readingRuler) setRulerY(null);
+        }}
+        className="relative flex flex-1 flex-col overflow-hidden"
+      >
+      {readingRuler && rulerY !== null && (
+        <div
+          style={{ top: `${rulerY}px` }}
+          className="pointer-events-none absolute inset-x-0 z-20 h-7 -translate-y-1/2 border-y border-[var(--accent)]/25 bg-[var(--accent)]/[0.06]"
+        />
+      )}
       <div
         ref={scrollRef}
         tabIndex={-1}
         onScroll={() => {
           const ratio = getScrollRatio();
+          setChapterScrollRatio(ratio);
           chapterScrollMapRef.current[currentSpineIndex] = ratio;
           if (totalChapters > 0) {
             persistProgress(currentSpineIndex, ratio, totalChapters);
@@ -1146,6 +1213,7 @@ export function EpubReader({ doc, isActive = true }: EpubReaderProps) {
             </div>
           </div>
         ) : null}
+      </div>
       </div>
 
       {pendingSelection && (
