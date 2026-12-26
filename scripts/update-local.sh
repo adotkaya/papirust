@@ -4,6 +4,11 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
 
+if command -v ld.lld >/dev/null 2>&1; then
+  export RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }-C link-arg=-fuse-ld=lld"
+fi
+export CARGO_PROFILE_RELEASE_INCREMENTAL=true
+
 if ! npx tauri build --no-bundle -- --offline; then
   echo "Offline build failed; retrying with network access..."
   npx tauri build --no-bundle
