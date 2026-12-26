@@ -3,6 +3,7 @@ import {
   ArrowLeft,
   ArrowRight,
   ArrowUpToLine,
+  CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Loader2,
@@ -1114,15 +1115,34 @@ export function EpubReader({ doc, isActive = true }: EpubReaderProps) {
                 <span>Top</span>
               </button>
 
-              <button
-                type="button"
-                disabled={currentSpineIndex >= totalChapters - 1}
-                onClick={() => goToChapter(currentSpineIndex + 1, undefined, true)}
-                className="flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] px-3.5 py-2 hover:border-[var(--border-strong)] disabled:opacity-35"
-              >
-                <span>Next Chapter</span>
-                <ChevronRight className="h-3.5 w-3.5" />
-              </button>
+              {currentSpineIndex >= totalChapters - 1 ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const nextStatus = doc.status === "finished" ? "reading" : "finished";
+                    void useLibraryStore
+                      .getState()
+                      .updateDocument(doc.id, { status: nextStatus });
+                  }}
+                  className={`flex items-center gap-1.5 rounded-lg border px-3.5 py-2 text-xs transition-colors ${
+                    doc.status === "finished"
+                      ? "border-emerald-500/40 bg-emerald-500/15 font-medium text-emerald-600 [html[data-theme='obsidian']_&]:text-emerald-300"
+                      : "border-[var(--accent)]/50 bg-[var(--accent-soft)] font-medium text-[var(--accent)] hover:bg-[var(--accent)]/20"
+                  }`}
+                >
+                  <CheckCircle2 className="h-3.5 w-3.5" />
+                  <span>{doc.status === "finished" ? "Finished" : "Mark as Finished"}</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => goToChapter(currentSpineIndex + 1, undefined, true)}
+                  className="flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] px-3.5 py-2 hover:border-[var(--border-strong)]"
+                >
+                  <span>Next Chapter</span>
+                  <ChevronRight className="h-3.5 w-3.5" />
+                </button>
+              )}
             </div>
           </div>
         ) : null}

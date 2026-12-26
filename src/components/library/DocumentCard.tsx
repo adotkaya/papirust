@@ -156,6 +156,13 @@ export function DocumentGridCard({ doc, enableDrag = false }: DocumentEntryProps
     });
   };
 
+  const toggleFinished = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    void updateDocument(doc.id, {
+      status: doc.status === "finished" ? "reading" : "finished",
+    });
+  };
+
   return (
     <article
       onClick={() => openDocumentTab(doc)}
@@ -187,6 +194,16 @@ export function DocumentGridCard({ doc, enableDrag = false }: DocumentEntryProps
         )}
 
         <div className="absolute right-2 top-2 flex items-center gap-1 opacity-0 transition-opacity group-hover:opacity-100">
+          <button
+            type="button"
+            title={doc.status === "finished" ? "Mark as Reading" : "Mark as Finished"}
+            onClick={toggleFinished}
+            className={`rounded-md border border-[var(--border-strong)] bg-[var(--bg-canvas)]/90 p-1 backdrop-blur-xs hover:border-[var(--accent)] ${
+              doc.status === "finished" ? "text-emerald-500" : "text-[var(--text-primary)]"
+            }`}
+          >
+            <CheckCircle2 className="h-3.5 w-3.5" />
+          </button>
           <button
             type="button"
             title={doc.kind === "book" ? "Mark as Paper" : "Mark as Book"}
@@ -304,6 +321,7 @@ export function DocumentGridCard({ doc, enableDrag = false }: DocumentEntryProps
 
 export function DocumentListRow({ doc, enableDrag = false }: DocumentEntryProps) {
   const setEditingDocumentId = useLibraryStore((s) => s.setEditingDocumentId);
+  const updateDocument = useLibraryStore((s) => s.updateDocument);
   const deleteDocument = useLibraryStore((s) => s.deleteDocument);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const moveMenu = useMoveMenu(doc);
@@ -381,6 +399,23 @@ export function DocumentListRow({ doc, enableDrag = false }: DocumentEntryProps)
         </div>
 
         <div className="flex items-center gap-1 opacity-0 transition-opacity group-hover:opacity-100">
+          <button
+            type="button"
+            title={doc.status === "finished" ? "Mark as Reading" : "Mark as Finished"}
+            onClick={(e) => {
+              e.stopPropagation();
+              void updateDocument(doc.id, {
+                status: doc.status === "finished" ? "reading" : "finished",
+              });
+            }}
+            className={`rounded p-1 hover:bg-[var(--bg-canvas)] ${
+              doc.status === "finished"
+                ? "text-emerald-500"
+                : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+            }`}
+          >
+            <CheckCircle2 className="h-3.5 w-3.5" />
+          </button>
           <button
             type="button"
             title="Edit metadata"

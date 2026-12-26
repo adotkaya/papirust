@@ -1,5 +1,10 @@
 import { useEffect, useState } from "react";
-import { Loader2, Sparkles, X } from "lucide-react";
+import { Copy, Loader2, Sparkles, X } from "lucide-react";
+import {
+  copyTextToClipboard,
+  formatBibtex,
+  formatPlainCitation,
+} from "../../lib/citations";
 import { useLibraryStore } from "../../stores/useLibraryStore";
 import type { DocumentKind, DocumentStatus } from "../../types/library";
 import { SelectDropdown } from "../ui/SelectDropdown";
@@ -308,21 +313,54 @@ export function DocumentInspectorModal() {
             </div>
           </div>
 
-          <div className="flex items-center justify-end gap-2 border-t border-[var(--border-subtle)] pt-3">
-            <button
-              type="button"
-              onClick={() => setEditingDocumentId(null)}
-              className="rounded-lg border border-[var(--border-subtle)] px-3.5 py-1.5 text-xs text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={saving}
-              className="rounded-lg bg-[var(--accent)] px-4 py-1.5 text-xs font-medium text-[var(--accent-fg)] hover:opacity-90 disabled:opacity-50"
-            >
-              {saving ? "Saving..." : "Save Changes"}
-            </button>
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-subtle)] pt-3">
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => {
+                  void copyTextToClipboard(formatBibtex(doc)).then((ok) => {
+                    useLibraryStore
+                      .getState()
+                      .showToast(ok ? "Copied BibTeX to clipboard" : "Could not copy BibTeX");
+                  });
+                }}
+                className="flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-1.5 text-[11px] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+              >
+                <Copy className="h-3 w-3" />
+                <span>Copy BibTeX</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  void copyTextToClipboard(formatPlainCitation(doc)).then((ok) => {
+                    useLibraryStore
+                      .getState()
+                      .showToast(ok ? "Copied citation to clipboard" : "Could not copy citation");
+                  });
+                }}
+                className="flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-1.5 text-[11px] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+              >
+                <Copy className="h-3 w-3" />
+                <span>Copy Citation</span>
+              </button>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setEditingDocumentId(null)}
+                className="rounded-lg border border-[var(--border-subtle)] px-3.5 py-1.5 text-xs text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={saving}
+                className="rounded-lg bg-[var(--accent)] px-4 py-1.5 text-xs font-medium text-[var(--accent-fg)] hover:opacity-90 disabled:opacity-50"
+              >
+                {saving ? "Saving..." : "Save Changes"}
+              </button>
+            </div>
           </div>
         </form>
       </div>
