@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Upload } from "lucide-react";
 import { AnalyticsView } from "./components/analytics/AnalyticsView";
 import { CommandPalette } from "./components/layout/CommandPalette";
+import { NotebookView } from "./components/notes/NotebookView";
 import { ErrorBoundary } from "./components/layout/ErrorBoundary";
 import { IconRail } from "./components/layout/IconRail";
 import { ResizeHandle } from "./components/layout/ResizeHandle";
@@ -98,6 +99,7 @@ export default function App() {
     (t) => t.type === "document" && Boolean(t.documentId),
   );
   const hasAnalyticsTab = tabs.some((t) => t.type === "analytics");
+  const hasNotebookTab = tabs.some((t) => t.type === "notebook");
 
   return (
     <div className="relative flex h-screen w-screen overflow-hidden bg-[var(--bg-canvas)] text-[var(--text-primary)]">
@@ -142,6 +144,20 @@ export default function App() {
                 }
               >
                 <AnalyticsView isActive={activeTab?.type === "analytics"} />
+              </div>
+            )}
+
+            {hasNotebookTab && (
+              <div
+                aria-hidden={activeTab?.type !== "notebook"}
+                inert={activeTab?.type !== "notebook" || undefined}
+                className={
+                  activeTab?.type === "notebook"
+                    ? "absolute inset-0 z-10 visible"
+                    : "absolute inset-0 z-0 invisible pointer-events-none"
+                }
+              >
+                <NotebookView isActive={activeTab?.type === "notebook"} />
               </div>
             )}
 

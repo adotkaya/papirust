@@ -1,7 +1,8 @@
 use tauri::State;
 
 use crate::annotations::{
-    self, CreateHighlightInput, DocumentNote, HighlightItem, UpdateHighlightInput,
+    self, CreateHighlightInput, DocumentNote, GlobalHighlightItem, HighlightItem,
+    UpdateHighlightInput,
 };
 use crate::db::Database;
 
@@ -11,6 +12,11 @@ pub fn list_highlights(
     document_id: String,
 ) -> Result<Vec<HighlightItem>, String> {
     annotations::list_highlights(&db, &document_id).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn list_all_highlights(db: State<'_, Database>) -> Result<Vec<GlobalHighlightItem>, String> {
+    annotations::list_all_highlights(&db).map_err(|e| e.to_string())
 }
 
 #[tauri::command]

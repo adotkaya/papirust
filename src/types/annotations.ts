@@ -52,6 +52,12 @@ export interface HighlightItem {
   updatedAt: string;
 }
 
+export interface GlobalHighlightItem extends HighlightItem {
+  documentTitle: string;
+  documentKind: "book" | "paper" | string;
+  documentFormat: "pdf" | "epub" | string;
+}
+
 export interface CreateHighlightInput {
   documentId: string;
   color: HighlightColor;

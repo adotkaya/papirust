@@ -10,7 +10,7 @@ export type LeftReaderTab = "outline" | "thumbnails" | "bookmarks";
 
 export interface WorkspaceTab {
   id: string;
-  type: "library" | "analytics" | "document";
+  type: "library" | "analytics" | "notebook" | "document";
   title: string;
   closable: boolean;
   documentId?: string;
@@ -70,6 +70,7 @@ interface WorkspaceState {
   openTab: (tab: WorkspaceTab) => void;
   updateTabTitle: (id: string, title: string) => void;
   openAnalyticsTab: () => void;
+  openNotebookTab: () => void;
   closeTab: (id: string) => void;
   setActiveTab: (id: string) => void;
   cycleTab: (direction?: 1 | -1) => void;
@@ -168,6 +169,15 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
       id: "analytics",
       type: "analytics",
       title: "Reading Analytics",
+      closable: true,
+    });
+  },
+
+  openNotebookTab: () => {
+    get().openTab({
+      id: "notebook",
+      type: "notebook",
+      title: "Highlights & Notes",
       closable: true,
     });
   },

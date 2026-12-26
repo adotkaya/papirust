@@ -58,6 +58,7 @@ export function CommandPalette() {
   const setLibraryKind = useWorkspaceStore((s) => s.setLibraryKind);
   const openTab = useWorkspaceStore((s) => s.openTab);
   const openAnalyticsTab = useWorkspaceStore((s) => s.openAnalyticsTab);
+  const openNotebookTab = useWorkspaceStore((s) => s.openNotebookTab);
   const toggleTheme = useWorkspaceStore((s) => s.toggleTheme);
   const toggleLeftSidebar = useWorkspaceStore((s) => s.toggleLeftSidebar);
   const toggleRightPane = useWorkspaceStore((s) => s.toggleRightPane);
@@ -128,6 +129,12 @@ export function CommandPalette() {
         label: "Library: Show Papers Only",
         icon: <FileText className="h-4 w-4" />,
         run: () => setLibraryKind("paper"),
+      },
+      {
+        id: "open-notebook",
+        label: "Open All Highlights & Notes",
+        icon: <Highlighter className="h-4 w-4" />,
+        run: () => openNotebookTab(),
       },
       {
         id: "open-analytics",

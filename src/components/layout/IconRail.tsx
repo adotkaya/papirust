@@ -4,6 +4,7 @@ import {
   FileText,
   Library,
   Moon,
+  NotebookText,
   Search,
   Sun,
 } from "lucide-react";
@@ -43,6 +44,7 @@ export function IconRail() {
   const libraryKind = useWorkspaceStore((s) => s.libraryKind);
   const setLibraryKind = useWorkspaceStore((s) => s.setLibraryKind);
   const openAnalyticsTab = useWorkspaceStore((s) => s.openAnalyticsTab);
+  const openNotebookTab = useWorkspaceStore((s) => s.openNotebookTab);
   const setCommandPaletteOpen = useWorkspaceStore((s) => s.setCommandPaletteOpen);
   const toggleTheme = useWorkspaceStore((s) => s.toggleTheme);
 
@@ -89,6 +91,14 @@ export function IconRail() {
           onClick={() => setCommandPaletteOpen(true)}
         >
           <Search className="h-[17px] w-[17px]" strokeWidth={1.75} />
+        </RailButton>
+
+        <RailButton
+          label="All Highlights & Notes"
+          active={activeTabId === "notebook"}
+          onClick={openNotebookTab}
+        >
+          <NotebookText className="h-[17px] w-[17px]" strokeWidth={1.75} />
         </RailButton>
 
         <RailButton

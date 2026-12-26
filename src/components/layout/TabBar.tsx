@@ -3,6 +3,7 @@ import {
   BookOpen,
   Clock,
   Library,
+  NotebookText,
   PanelLeft,
   PanelRight,
   Search,
@@ -17,6 +18,9 @@ function TabIcon({ tab }: { tab: WorkspaceTab }) {
   }
   if (tab.type === "analytics") {
     return <BarChart3 className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />;
+  }
+  if (tab.type === "notebook") {
+    return <NotebookText className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />;
   }
   return <BookOpen className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />;
 }

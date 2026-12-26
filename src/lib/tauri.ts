@@ -9,6 +9,7 @@ import type {
 import type {
   CreateHighlightInput,
   DocumentNote,
+  GlobalHighlightItem,
   HighlightItem,
   UpdateHighlightInput,
 } from "../types/annotations";
@@ -384,6 +385,11 @@ export async function deleteBookmark(id: string): Promise<void> {
 export async function listHighlights(documentId: string): Promise<HighlightItem[]> {
   if (!isTauriRuntime()) return [];
   return invoke<HighlightItem[]>("list_highlights", { documentId });
+}
+
+export async function listAllHighlights(): Promise<GlobalHighlightItem[]> {
+  if (!isTauriRuntime()) return [];
+  return invoke<GlobalHighlightItem[]>("list_all_highlights");
 }
 
 export async function createHighlight(

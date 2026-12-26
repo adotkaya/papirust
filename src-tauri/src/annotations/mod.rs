@@ -23,6 +23,24 @@ pub struct HighlightItem {
     pub updated_at: String,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GlobalHighlightItem {
+    pub id: String,
+    pub document_id: String,
+    pub document_title: String,
+    pub document_kind: String,
+    pub document_format: String,
+    pub color: String,
+    pub kind: String,
+    pub page_number: Option<i64>,
+    pub location_json: String,
+    pub quote_text: String,
+    pub note_md: String,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CreateHighlightInput {
@@ -102,6 +120,40 @@ pub fn list_highlights(db: &Database, doc_id: &str) -> Result<Vec<HighlightItem>
             note_md: row.get(7)?,
             created_at: row.get(8)?,
             updated_at: row.get(9)?,
+        })
+    })?;
+    let mut items = Vec::new();
+    for r in rows {
+        items.push(r?);
+    }
+    Ok(items)
+}
+
+pub fn list_all_highlights(db: &Database) -> Result<Vec<GlobalHighlightItem>, DbError> {
+    let conn = db.conn()?;
+    let mut stmt = conn.prepare(
+        "SELECT h.id, h.document_id, d.title, d.kind, d.format,
+                h.color, h.kind, h.page_number, h.location_json,
+                h.quote_text, h.note_md, h.created_at, h.updated_at
+         FROM highlights h
+         JOIN documents d ON d.id = h.document_id
+         ORDER BY h.updated_at DESC",
+    )?;
+    let rows = stmt.query_map([], |row| {
+        Ok(GlobalHighlightItem {
+            id: row.get(0)?,
+            document_id: row.get(1)?,
+            document_title: row.get(2)?,
+            document_kind: row.get(3)?,
+            document_format: row.get(4)?,
+            color: row.get(5)?,
+            kind: row.get(6)?,
+            page_number: row.get(7)?,
+            location_json: row.get(8)?,
+            quote_text: row.get(9)?,
+            note_md: row.get(10)?,
+            created_at: row.get(11)?,
+            updated_at: row.get(12)?,
         })
     })?;
     let mut items = Vec::new();
@@ -561,5 +613,30 @@ mod tests {
         assert!(md.contains("## Highlights & Notes"));
         assert!(md.contains("> Measured result"));
         assert!(md.contains("Verify later"));
+    }
+
+    #[test]
+    fn list_all_highlights_joins_document_metadata() {
+        let db = Database::open_in_memory().unwrap();
+        seed_doc(&db, "doc-1", "Distributed Systems");
+        create_highlight(
+            &db,
+            CreateHighlightInput {
+                document_id: "doc-1".to_string(),
+                color: "sage".to_string(),
+                kind: "text".to_string(),
+                page_number: Some(4),
+                location_json: "{}".to_string(),
+                quote_text: "Consensus requires quorum".to_string(),
+                note_md: "Key invariant".to_string(),
+            },
+        )
+        .unwrap();
+
+        let all = list_all_highlights(&db).unwrap();
+        assert_eq!(all.len(), 1);
+        assert_eq!(all[0].document_title, "Distributed Systems");
+        assert_eq!(all[0].document_kind, "paper");
+        assert_eq!(all[0].note_md, "Key invariant");
     }
 }

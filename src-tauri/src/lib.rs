@@ -184,6 +184,7 @@ pub fn run() {
             commands::reader::create_bookmark,
             commands::reader::delete_bookmark,
             commands::annotations::list_highlights,
+            commands::annotations::list_all_highlights,
             commands::annotations::create_highlight,
             commands::annotations::update_highlight,
             commands::annotations::delete_highlight,
