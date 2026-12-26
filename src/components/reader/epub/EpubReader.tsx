@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
   ArrowRight,
+  ArrowUpToLine,
   ChevronLeft,
   ChevronRight,
   Loader2,
@@ -89,6 +90,35 @@ function resolveRelativeZipPath(currentHref: string, targetHref: string): string
   return stack.join("/");
 }
 
+function loadChapterScrollMap(docId: string): Record<number, number> {
+  try {
+    const raw = window.localStorage.getItem(`papirust.epub.chapterScroll.${docId}`);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    const out: Record<number, number> = {};
+    for (const [k, v] of Object.entries(parsed)) {
+      const idx = Number.parseInt(k, 10);
+      if (Number.isFinite(idx) && typeof v === "number" && Number.isFinite(v)) {
+        out[idx] = Math.min(1, Math.max(0, v));
+      }
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+function saveChapterScrollMap(docId: string, map: Record<number, number>): void {
+  try {
+    window.localStorage.setItem(
+      `papirust.epub.chapterScroll.${docId}`,
+      JSON.stringify(map),
+    );
+  } catch {
+    // Ignore storage quota or private-mode errors.
+  }
+}
+
 function getEpubSurfaceColors(
   surface: ReaderSurface,
   appTheme: "papyrus" | "obsidian",
@@ -167,6 +197,14 @@ export function EpubReader({ doc, isActive = true }: EpubReaderProps) {
   const progressTimerRef = useRef<number | null>(null);
   const handledJumpNonceRef = useRef<number | null>(null);
   const lastScrollTopRef = useRef(0);
+  const chapterScrollMapRef = useRef<Record<number, number>>(loadChapterScrollMap(doc.id));
+
+  useEffect(() => {
+    chapterScrollMapRef.current = loadChapterScrollMap(doc.id);
+    return () => {
+      saveChapterScrollMap(doc.id, chapterScrollMapRef.current);
+    };
+  }, [doc.id]);
 
   useEffect(() => {
     if (!typoOpen && !surfaceOpen) return;
@@ -397,16 +435,21 @@ export function EpubReader({ doc, isActive = true }: EpubReaderProps) {
   const goToChapter = useCallback(
     (
       targetSpine: number,
-      scrollRatio = 0,
+      scrollRatio?: number,
       recordHistory = false,
       anchor?: string,
     ) => {
       if (totalChapters <= 0) return;
       const clamped = Math.min(totalChapters - 1, Math.max(0, targetSpine));
+      const currRatio = getScrollRatio();
+      if (clamped !== currentSpineIndex) {
+        chapterScrollMapRef.current[currentSpineIndex] = currRatio;
+        saveChapterScrollMap(doc.id, chapterScrollMapRef.current);
+      }
       if (recordHistory && (clamped !== currentSpineIndex || Boolean(anchor))) {
         pushJumpHistory(doc.id, {
           spineIndex: currentSpineIndex,
-          scrollRatio: getScrollRatio(),
+          scrollRatio: currRatio,
           label: `Chapter ${currentSpineIndex + 1}`,
         });
       }
@@ -414,12 +457,25 @@ export function EpubReader({ doc, isActive = true }: EpubReaderProps) {
         scrollToAnchor(anchor);
         return;
       }
+      const targetRatio = scrollRatio ?? chapterScrollMapRef.current[clamped] ?? 0;
       pendingAnchorRef.current = anchor ?? null;
-      pendingScrollRatioRef.current = scrollRatio;
-      persistProgress(clamped, scrollRatio, totalChapters);
+      pendingScrollRatioRef.current = targetRatio;
+      persistProgress(clamped, targetRatio, totalChapters);
     },
     [currentSpineIndex, doc.id, persistProgress, pushJumpHistory, scrollToAnchor, totalChapters],
   );
+
+  const scrollToTop = useCallback(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    el.scrollTo({ top: 0, behavior: "smooth" });
+    lastScrollTopRef.current = 0;
+    chapterScrollMapRef.current[currentSpineIndex] = 0;
+    saveChapterScrollMap(doc.id, chapterScrollMapRef.current);
+    if (totalChapters > 0) {
+      persistProgress(currentSpineIndex, 0, totalChapters);
+    }
+  }, [currentSpineIndex, doc.id, persistProgress, totalChapters]);
 
   // Handle jumps from Outline / Bookmarks / History.
   useEffect(() => {
@@ -427,7 +483,7 @@ export function EpubReader({ doc, isActive = true }: EpubReaderProps) {
     if (!jump || typeof jump.spineIndex !== "number") return;
     if (handledJumpNonceRef.current === jump.nonce) return;
     handledJumpNonceRef.current = jump.nonce;
-    goToChapter(jump.spineIndex, jump.scrollRatio ?? 0, false, jump.anchor);
+    goToChapter(jump.spineIndex, jump.scrollRatio, false, jump.anchor);
   }, [goToChapter, session?.pendingJump]);
 
   // Reader keyboard shortcuts: search, font zoom, and chapter skipping.
@@ -494,10 +550,10 @@ export function EpubReader({ doc, isActive = true }: EpubReaderProps) {
 
       if (e.key === "ArrowRight") {
         e.preventDefault();
-        goToChapter(currentSpineIndex + 1, 0, true);
+        goToChapter(currentSpineIndex + 1, undefined, true);
       } else if (e.key === "ArrowLeft") {
         e.preventDefault();
-        goToChapter(currentSpineIndex - 1, 0, true);
+        goToChapter(currentSpineIndex - 1, undefined, true);
       }
     };
 
@@ -732,7 +788,7 @@ export function EpubReader({ doc, isActive = true }: EpubReaderProps) {
         manifest.spine.find((s) => (s.href.split("/").pop() ?? s.href) === baseName);
 
       if (found) {
-        goToChapter(found.index, 0, true, rawFragment || undefined);
+        goToChapter(found.index, rawFragment ? 0 : undefined, true, rawFragment || undefined);
         return;
       }
     }
@@ -788,7 +844,7 @@ export function EpubReader({ doc, isActive = true }: EpubReaderProps) {
             type="button"
             disabled={currentSpineIndex <= 0}
             title="Previous chapter"
-            onClick={() => goToChapter(currentSpineIndex - 1, 0, true)}
+            onClick={() => goToChapter(currentSpineIndex - 1, undefined, true)}
             className="rounded p-1 text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] disabled:opacity-30"
           >
             <ChevronLeft className="h-3.5 w-3.5" />
@@ -800,7 +856,7 @@ export function EpubReader({ doc, isActive = true }: EpubReaderProps) {
             type="button"
             disabled={currentSpineIndex >= totalChapters - 1}
             title="Next chapter"
-            onClick={() => goToChapter(currentSpineIndex + 1, 0, true)}
+            onClick={() => goToChapter(currentSpineIndex + 1, undefined, true)}
             className="rounded p-1 text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] disabled:opacity-30"
           >
             <ChevronRight className="h-3.5 w-3.5" />
@@ -943,6 +999,15 @@ export function EpubReader({ doc, isActive = true }: EpubReaderProps) {
 
           <button
             type="button"
+            title="Scroll to top of chapter"
+            onClick={scrollToTop}
+            className="rounded p-1.5 text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
+          >
+            <ArrowUpToLine className="h-3.5 w-3.5" />
+          </button>
+
+          <button
+            type="button"
             title="Find in chapter (Ctrl+F)"
             onClick={() => setSearchOpen((v) => !v)}
             className={`rounded p-1.5 transition-colors ${
@@ -992,8 +1057,10 @@ export function EpubReader({ doc, isActive = true }: EpubReaderProps) {
         ref={scrollRef}
         tabIndex={-1}
         onScroll={() => {
+          const ratio = getScrollRatio();
+          chapterScrollMapRef.current[currentSpineIndex] = ratio;
           if (totalChapters > 0) {
-            persistProgress(currentSpineIndex, getScrollRatio(), totalChapters);
+            persistProgress(currentSpineIndex, ratio, totalChapters);
           }
         }}
         style={{ backgroundColor: surfaceColors.bg, color: surfaceColors.fg }}
@@ -1030,7 +1097,7 @@ export function EpubReader({ doc, isActive = true }: EpubReaderProps) {
               <button
                 type="button"
                 disabled={currentSpineIndex <= 0}
-                onClick={() => goToChapter(currentSpineIndex - 1, 0, true)}
+                onClick={() => goToChapter(currentSpineIndex - 1, undefined, true)}
                 className="flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] px-3.5 py-2 hover:border-[var(--border-strong)] disabled:opacity-35"
               >
                 <ChevronLeft className="h-3.5 w-3.5" />
@@ -1039,8 +1106,18 @@ export function EpubReader({ doc, isActive = true }: EpubReaderProps) {
 
               <button
                 type="button"
+                title="Scroll to top of chapter"
+                onClick={scrollToTop}
+                className="flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] px-3 py-2 text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+              >
+                <ArrowUpToLine className="h-3.5 w-3.5" />
+                <span>Top</span>
+              </button>
+
+              <button
+                type="button"
                 disabled={currentSpineIndex >= totalChapters - 1}
-                onClick={() => goToChapter(currentSpineIndex + 1, 0, true)}
+                onClick={() => goToChapter(currentSpineIndex + 1, undefined, true)}
                 className="flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] px-3.5 py-2 hover:border-[var(--border-strong)] disabled:opacity-35"
               >
                 <span>Next Chapter</span>
