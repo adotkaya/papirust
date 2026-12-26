@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   BookOpen,
   Check,
+  CheckCircle2,
   FileText,
   FolderInput,
   SlidersHorizontal,
@@ -175,6 +176,16 @@ export function DocumentGridCard({ doc, enableDrag = false }: DocumentEntryProps
           </div>
         )}
 
+        {doc.status === "finished" && (
+          <div
+            title="Marked as Finished"
+            className="absolute right-2 bottom-2 flex items-center gap-1 rounded-full border border-emerald-500/35 bg-emerald-950/85 px-2 py-0.5 text-[10px] font-medium text-emerald-200 shadow-xs backdrop-blur-xs"
+          >
+            <CheckCircle2 className="h-3 w-3" />
+            <span>Finished</span>
+          </div>
+        )}
+
         <div className="absolute right-2 top-2 flex items-center gap-1 opacity-0 transition-opacity group-hover:opacity-100">
           <button
             type="button"
@@ -262,13 +273,26 @@ export function DocumentGridCard({ doc, enableDrag = false }: DocumentEntryProps
 
         <div className="mt-3 pt-2">
           <div className="mb-1.5 flex items-center justify-between text-[10px] font-mono-metrics text-[var(--text-muted)]">
-            <span>{Math.round(doc.progressPct)}%</span>
+            <span className="flex items-center gap-1">
+              {doc.status === "finished" && (
+                <CheckCircle2 className="h-3 w-3 text-emerald-500" />
+              )}
+              <span>{Math.round(doc.progressPct)}%</span>
+            </span>
             <span>{formatReadingTime(doc.totalActiveSeconds)}</span>
           </div>
           <div className="h-1 w-full overflow-hidden rounded-full bg-[var(--bg-elevated)]">
             <div
-              className="h-full rounded-full bg-[var(--accent)] transition-all"
-              style={{ width: `${Math.min(100, Math.max(0, doc.progressPct))}%` }}
+              className={`h-full rounded-full transition-all ${
+                doc.status === "finished" ? "bg-emerald-500" : "bg-[var(--accent)]"
+              }`}
+              style={{
+                width: `${
+                  doc.status === "finished"
+                    ? 100
+                    : Math.min(100, Math.max(0, doc.progressPct))
+                }%`,
+              }}
             />
           </div>
         </div>
@@ -305,6 +329,12 @@ export function DocumentListRow({ doc, enableDrag = false }: DocumentEntryProps)
             <h3 className="truncate text-sm font-medium text-[var(--text-primary)] font-serif-reader">
               {doc.title}
             </h3>
+            {doc.status === "finished" && (
+              <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700 [html[data-theme='obsidian']_&]:text-emerald-300">
+                <CheckCircle2 className="h-2.5 w-2.5" />
+                <span>Finished</span>
+              </span>
+            )}
             {!doc.fileExists && (
               <span title="File missing on disk" className="shrink-0 text-amber-500">
                 <AlertTriangle className="h-3.5 w-3.5" />
