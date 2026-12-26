@@ -50,6 +50,7 @@ interface PdfPageCanvasProps {
   focusedHighlightId?: string | null;
   editingHighlightId?: string | null;
   areaSelectMode?: boolean;
+  searchQuery?: string;
   onTextSelection?: (payload: PdfSelectionPayload) => void;
   onCreateAreaHighlight?: (
     pageNumber: number,
@@ -60,6 +61,20 @@ interface PdfPageCanvasProps {
   onStartEditAreaHighlight?: (highlightId: string) => void;
   onCommitAreaHighlightNote?: (highlightId: string, noteMd: string) => void;
   onCancelEditAreaHighlight?: () => void;
+}
+
+function applySearchHighlights(textEl: HTMLDivElement | null, query: string): void {
+  if (!textEl) return;
+  const needle = query.trim().toLowerCase();
+  const spans = textEl.querySelectorAll("span");
+  spans.forEach((span) => {
+    if (!needle) {
+      span.classList.remove("pdf-search-match");
+      return;
+    }
+    const text = (span.textContent ?? "").toLowerCase();
+    span.classList.toggle("pdf-search-match", text.includes(needle));
+  });
 }
 
 export function getSurfaceFilter(
@@ -93,6 +108,7 @@ export function PdfPageCanvas({
   focusedHighlightId = null,
   editingHighlightId = null,
   areaSelectMode = false,
+  searchQuery = "",
   onTextSelection,
   onCreateAreaHighlight,
   onSelectHighlight,
@@ -118,6 +134,8 @@ export function PdfPageCanvas({
   const [areaDraft, setAreaDraft] = useState("");
   const areaCancelBlurRef = useRef(false);
   const wasActiveRef = useRef(isActive);
+  const searchQueryRef = useRef(searchQuery);
+  searchQueryRef.current = searchQuery;
   const priorityRef = useRef(priority);
   priorityRef.current = priority;
   const queueHandleRef = useRef<{
@@ -128,6 +146,10 @@ export function PdfPageCanvas({
   useEffect(() => {
     queueHandleRef.current?.reprioritize(priority);
   }, [priority]);
+
+  useEffect(() => {
+    applySearchHighlights(textLayerRef.current, searchQuery);
+  }, [searchQuery]);
 
   // Repaint canvas when returning to a tab or restoring window visibility in WebKitGTK.
   useEffect(() => {
@@ -211,6 +233,9 @@ export function PdfPageCanvas({
         viewport,
       });
       await textLayerInstance.render();
+      if (!cancelled) {
+        applySearchHighlights(textEl, searchQueryRef.current);
+      }
     };
 
     const renderPage = async () => {

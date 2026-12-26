@@ -140,6 +140,12 @@ body,
   color: transparent;
 }
 
+.pdf-text-layer .pdf-search-match {
+  background-color: #f59e0b;
+  border-radius: 2px;
+  box-shadow: 0 0 0 1px #d97706;
+}
+
 /* EPUB calm reflowable prose */
 .epub-content {
   color: inherit;
