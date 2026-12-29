@@ -102,7 +102,7 @@ export default function App() {
   const hasNotebookTab = tabs.some((t) => t.type === "notebook");
 
   return (
-    <div className="relative flex h-screen w-screen overflow-hidden bg-[var(--bg-canvas)] text-[var(--text-primary)]">
+    <div className="relative flex h-full w-full overflow-hidden bg-[var(--bg-canvas)] text-[var(--text-primary)]">
       <IconRail />
 
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
@@ -130,7 +130,7 @@ export default function App() {
                   : "absolute inset-0 z-0 invisible pointer-events-none"
               }
             >
-              <LibraryView />
+              <LibraryView isActive={activeTab?.type === "library"} />
             </div>
 
             {hasAnalyticsTab && (

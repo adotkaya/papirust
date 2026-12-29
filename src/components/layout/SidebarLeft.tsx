@@ -136,7 +136,7 @@ export function SidebarLeft() {
 
   return (
     <aside
-      style={{ width }}
+      style={{ width, maxWidth: "35vw" }}
       className="flex h-full shrink-0 flex-col border-r border-[var(--border-subtle)] bg-[var(--bg-surface)] select-none"
     >
       {isDocumentTab ? (

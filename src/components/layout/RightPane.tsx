@@ -20,7 +20,7 @@ export function RightPane() {
 
   return (
     <aside
-      style={{ width }}
+      style={{ width, maxWidth: "40vw" }}
       className="flex h-full shrink-0 flex-col border-l border-[var(--border-subtle)] bg-[var(--bg-surface)]"
     >
       <div className="flex items-center gap-1 border-b border-[var(--border-subtle)] p-2 select-none">
