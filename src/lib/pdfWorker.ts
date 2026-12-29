@@ -18,7 +18,7 @@ export function openPdfDocument(
     cMapPacked: true,
     standardFontDataUrl: `${origin}/pdfjs/standard_fonts/`,
     useWasm: true,
-    enableHWA: true,
+    enableHWA: false,
     canvasMaxAreaInBytes: options?.canvasMaxAreaInBytes ?? 12 * 1024 * 1024,
   });
 }

@@ -6,7 +6,7 @@ import { useReaderStore } from "../stores/useReaderStore";
 import { useWorkspaceStore } from "../stores/useWorkspaceStore";
 
 const IDLE_THRESHOLD_MS = 120_000;
-const HEARTBEAT_INTERVAL_SECONDS = 15;
+const HEARTBEAT_INTERVAL_SECONDS = 30;
 
 export function useReadingTimer() {
   const tabs = useWorkspaceStore((s) => s.tabs);

@@ -25,6 +25,51 @@ function TabIcon({ tab }: { tab: WorkspaceTab }) {
   return <BookOpen className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />;
 }
 
+function formatSessionTimer(secs: number): string {
+  const hrs = Math.floor(secs / 3600);
+  const mins = Math.floor((secs % 3600) / 60);
+  const rem = secs % 60;
+  if (hrs > 0) {
+    return `${hrs}h ${String(mins).padStart(2, "0")}m ${String(rem).padStart(2, "0")}s`;
+  }
+  return `${mins}m ${String(rem).padStart(2, "0")}s`;
+}
+
+function ReadingTimerPill({ onOpenAnalytics }: { onOpenAnalytics: () => void }) {
+  const activeDocId = useAnalyticsStore((s) => s.activeDocId);
+  const sessionSeconds = useAnalyticsStore((s) => s.sessionSeconds);
+  const timerStatus = useAnalyticsStore((s) => s.timerStatus);
+
+  if (!activeDocId) return null;
+
+  return (
+    <button
+      type="button"
+      onClick={onOpenAnalytics}
+      title={
+        timerStatus === "paused"
+          ? "Reading timer paused (idle or unfocused) — click to view Analytics"
+          : "Total active reading time for this file — click to view Analytics"
+      }
+      className="flex h-7 items-center gap-1.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/70 px-2 text-[11px] font-mono-metrics text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)]"
+    >
+      <span
+        className={`h-1.5 w-1.5 rounded-full ${
+          timerStatus === "active"
+            ? "animate-pulse bg-[var(--accent)]"
+            : "bg-[var(--text-muted)]"
+        }`}
+      />
+      <Clock className="h-3 w-3 text-[var(--text-muted)]" />
+      <span>
+        {timerStatus === "paused"
+          ? `Paused · ${formatSessionTimer(sessionSeconds)}`
+          : formatSessionTimer(sessionSeconds)}
+      </span>
+    </button>
+  );
+}
+
 export function TabBar() {
   const tabs = useWorkspaceStore((s) => s.tabs);
   const activeTabId = useWorkspaceStore((s) => s.activeTabId);
@@ -36,20 +81,6 @@ export function TabBar() {
   const toggleRightPane = useWorkspaceStore((s) => s.toggleRightPane);
   const setCommandPaletteOpen = useWorkspaceStore((s) => s.setCommandPaletteOpen);
   const openAnalyticsTab = useWorkspaceStore((s) => s.openAnalyticsTab);
-
-  const activeDocId = useAnalyticsStore((s) => s.activeDocId);
-  const sessionSeconds = useAnalyticsStore((s) => s.sessionSeconds);
-  const timerStatus = useAnalyticsStore((s) => s.timerStatus);
-
-  const formatSessionTimer = (secs: number) => {
-    const hrs = Math.floor(secs / 3600);
-    const mins = Math.floor((secs % 3600) / 60);
-    const rem = secs % 60;
-    if (hrs > 0) {
-      return `${hrs}h ${String(mins).padStart(2, "0")}m ${String(rem).padStart(2, "0")}s`;
-    }
-    return `${mins}m ${String(rem).padStart(2, "0")}s`;
-  };
 
   return (
     <header className="flex h-[38px] shrink-0 items-center justify-between border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 select-none">
@@ -105,32 +136,7 @@ export function TabBar() {
       </div>
 
       <div className="flex shrink-0 items-center gap-1.5 pl-2">
-        {activeDocId && (
-          <button
-            type="button"
-            onClick={openAnalyticsTab}
-            title={
-              timerStatus === "paused"
-                ? "Reading timer paused (idle or unfocused) — click to view Analytics"
-                : "Total active reading time for this file — click to view Analytics"
-            }
-            className="flex h-7 items-center gap-1.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/70 px-2 text-[11px] font-mono-metrics text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)]"
-          >
-            <span
-              className={`h-1.5 w-1.5 rounded-full ${
-                timerStatus === "active"
-                  ? "animate-pulse bg-[var(--accent)]"
-                  : "bg-[var(--text-muted)]"
-              }`}
-            />
-            <Clock className="h-3 w-3 text-[var(--text-muted)]" />
-            <span>
-              {timerStatus === "paused"
-                ? `Paused · ${formatSessionTimer(sessionSeconds)}`
-                : formatSessionTimer(sessionSeconds)}
-            </span>
-          </button>
-        )}
+        <ReadingTimerPill onOpenAnalytics={openAnalyticsTab} />
 
         <button
           type="button"

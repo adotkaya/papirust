@@ -172,7 +172,7 @@ export function EpubReader({ doc, isActive = true }: EpubReaderProps) {
   const [searchQuery, setSearchQuery] = useState("");
   const [matchCount, setMatchCount] = useState(0);
   const [readingRuler, setReadingRuler] = useState(false);
-  const [rulerY, setRulerY] = useState<number | null>(null);
+  const rulerRef = useRef<HTMLDivElement>(null);
   const [chapterScrollRatio, setChapterScrollRatio] = useState(0);
   const [pendingSelection, setPendingSelection] = useState<{
     quote: string;
@@ -838,7 +838,7 @@ export function EpubReader({ doc, isActive = true }: EpubReaderProps) {
   return (
     <div className="flex h-full flex-col overflow-hidden bg-[var(--bg-canvas)]">
       {/* Calm EPUB Toolbar */}
-      <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 text-xs select-none">
+      <div className="flex h-10 min-w-0 shrink-0 items-center justify-between gap-2 overflow-x-auto border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 text-xs select-none">
         <div className="flex items-center gap-1">
           <button
             type="button"
@@ -1028,7 +1028,9 @@ export function EpubReader({ doc, isActive = true }: EpubReaderProps) {
             title="Toggle reading ruler"
             onClick={() => {
               setReadingRuler((v) => !v);
-              setRulerY(null);
+              if (rulerRef.current) {
+                rulerRef.current.style.opacity = "0";
+              }
             }}
             className={`rounded p-1.5 transition-colors ${
               readingRuler
@@ -1105,19 +1107,21 @@ export function EpubReader({ doc, isActive = true }: EpubReaderProps) {
       {/* Reflowable Reading Surface */}
       <div
         onMouseMove={(e) => {
-          if (!readingRuler) return;
+          if (!readingRuler || !rulerRef.current) return;
           const rect = e.currentTarget.getBoundingClientRect();
-          setRulerY(e.clientY - rect.top);
+          rulerRef.current.style.transform = `translate3d(0, ${Math.round(e.clientY - rect.top)}px, 0) translateY(-50%)`;
+          rulerRef.current.style.opacity = "1";
         }}
         onMouseLeave={() => {
-          if (readingRuler) setRulerY(null);
+          if (rulerRef.current) rulerRef.current.style.opacity = "0";
         }}
         className="relative flex flex-1 flex-col overflow-hidden"
       >
-      {readingRuler && rulerY !== null && (
+      {readingRuler && (
         <div
-          style={{ top: `${rulerY}px` }}
-          className="pointer-events-none absolute inset-x-0 z-20 h-7 -translate-y-1/2 border-y border-[var(--accent)]/25 bg-[var(--accent)]/[0.06]"
+          ref={rulerRef}
+          style={{ top: 0, opacity: 0 }}
+          className="pointer-events-none absolute inset-x-0 z-20 h-7 border-y border-[var(--accent)]/25 bg-[var(--accent)]/[0.06] will-change-transform"
         />
       )}
       <div

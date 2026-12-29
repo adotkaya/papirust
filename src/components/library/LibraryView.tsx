@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { memo, useMemo, useState } from "react";
 import {
   BookOpen,
   FilePlus2,
@@ -22,7 +22,11 @@ import { FolderGridCard, FolderListRow } from "./FolderCard";
 import { computeFolderStats, nextUntitledFolderName } from "./folderUtils";
 import { LibraryDragGhost } from "./LibraryDrag";
 
-export function LibraryView() {
+export const LibraryView = memo(function LibraryView({
+  isActive: _isActive = true,
+}: {
+  isActive?: boolean;
+}) {
   const libraryKind = useWorkspaceStore((s) => s.libraryKind);
   const libraryViewMode = useWorkspaceStore((s) => s.libraryViewMode);
   const libraryStatusFilter = useWorkspaceStore((s) => s.libraryStatusFilter);
@@ -402,4 +406,4 @@ export function LibraryView() {
       <LibraryDragGhost />
     </div>
   );
-}
+}, (prev, next) => prev.isActive === next.isActive && !next.isActive);

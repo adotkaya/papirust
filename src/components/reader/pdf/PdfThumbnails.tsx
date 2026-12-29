@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useRef, useState } from "react";
 import type { PDFDocumentProxy, PDFPageProxy, RenderTask } from "pdfjs-dist";
 import { Pin } from "lucide-react";
 import { pdfDocRegistry } from "../../../lib/pdfWorker";
@@ -12,28 +12,30 @@ import {
 } from "../../../lib/pdfRenderQueue";
 import { useReaderStore } from "../../../stores/useReaderStore";
 
-function ThumbnailItem({
+const ThumbnailItem = memo(function ThumbnailItem({
   docId,
   pdf,
   pageNumber,
+  inView,
   active,
   pinned,
+  registerNode,
   onSelect,
   onPin,
 }: {
   docId: string;
   pdf: PDFDocumentProxy;
   pageNumber: number;
+  inView: boolean;
   active: boolean;
   pinned: boolean;
+  registerNode: (pageNumber: number, el: HTMLDivElement | null) => void;
   onSelect: () => void;
   onPin: () => void;
 }) {
-  const containerRef = useRef<HTMLDivElement>(null);
   const [thumbSrc, setThumbSrc] = useState<string | null>(
     () => getCachedPdfThumbnail(docId, pageNumber) ?? null,
   );
-  const [inView, setInView] = useState(false);
   const [retryNonce, setRetryNonce] = useState(0);
 
   useEffect(() => {
@@ -42,20 +44,6 @@ function ThumbnailItem({
       setThumbSrc(url);
     });
   }, [docId, pageNumber]);
-
-  useEffect(() => {
-    const el = containerRef.current;
-    if (!el) return;
-    const observer = new IntersectionObserver(
-      (entries) => {
-        const nextInView = entries.some((e) => e.isIntersecting);
-        setInView(nextInView);
-      },
-      { rootMargin: "80px" },
-    );
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, []);
 
   useEffect(() => {
     if (!inView || thumbSrc) return;
@@ -121,7 +109,7 @@ function ThumbnailItem({
           if (!cancelled && !getCachedPdfThumbnail(docId, pageNumber)) {
             setRetryNonce((n) => n + 1);
           }
-        }, 120);
+        }, 600);
       }
     });
 
@@ -137,7 +125,8 @@ function ThumbnailItem({
 
   return (
     <div
-      ref={containerRef}
+      data-thumb-page={pageNumber}
+      ref={(el) => registerNode(pageNumber, el)}
       onClick={onSelect}
       className={`group relative flex cursor-pointer flex-col items-center rounded-lg border p-2 transition-colors ${
         active
@@ -175,7 +164,7 @@ function ThumbnailItem({
       </span>
     </div>
   );
-}
+});
 
 export function PdfThumbnails({ docId }: { docId: string }) {
   const session = useReaderStore((s) => s.sessions[docId]);
@@ -187,6 +176,57 @@ export function PdfThumbnails({ docId }: { docId: string }) {
   const totalPages = session?.totalPages ?? pdf?.numPages ?? 0;
   const currentPage = session?.currentPage ?? 1;
   const pinnedPage = session?.pinnedPage ?? null;
+
+  const [visiblePages, setVisiblePages] = useState<Set<number>>(() => new Set());
+  const itemNodesRef = useRef<Map<number, HTMLDivElement>>(new Map());
+  const observerRef = useRef<IntersectionObserver | null>(null);
+
+  useEffect(() => {
+    const observer = new IntersectionObserver(
+      (entries) => {
+        setVisiblePages((prev) => {
+          let next: Set<number> | null = null;
+          for (const entry of entries) {
+            const attr = entry.target.getAttribute("data-thumb-page");
+            if (!attr) continue;
+            const pageNum = Number.parseInt(attr, 10);
+            if (!Number.isFinite(pageNum)) continue;
+            if (entry.isIntersecting) {
+              if (!prev.has(pageNum)) {
+                next ??= new Set(prev);
+                next.add(pageNum);
+              }
+            } else if (prev.has(pageNum)) {
+              next ??= new Set(prev);
+              next.delete(pageNum);
+            }
+          }
+          return next ?? prev;
+        });
+      },
+      { rootMargin: "120px" },
+    );
+    observerRef.current = observer;
+    for (const el of itemNodesRef.current.values()) {
+      observer.observe(el);
+    }
+    return () => {
+      observer.disconnect();
+      observerRef.current = null;
+    };
+  }, [docId, totalPages]);
+
+  const registerNode = useCallback((pageNum: number, el: HTMLDivElement | null) => {
+    const prevEl = itemNodesRef.current.get(pageNum);
+    if (prevEl && prevEl !== el) {
+      observerRef.current?.unobserve(prevEl);
+      itemNodesRef.current.delete(pageNum);
+    }
+    if (el) {
+      itemNodesRef.current.set(pageNum, el);
+      observerRef.current?.observe(el);
+    }
+  }, []);
 
   if (!pdf || totalPages === 0) {
     return (
@@ -204,8 +244,10 @@ export function PdfThumbnails({ docId }: { docId: string }) {
           docId={docId}
           pdf={pdf}
           pageNumber={pageNum}
+          inView={visiblePages.has(pageNum)}
           active={currentPage === pageNum}
           pinned={pinnedPage === pageNum}
+          registerNode={registerNode}
           onSelect={() => {
             pushJumpHistory(docId, {
               page: currentPage,

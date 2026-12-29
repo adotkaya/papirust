@@ -8,6 +8,8 @@ import {
 import { useLibraryStore } from "../stores/useLibraryStore";
 import { useWorkspaceStore } from "../stores/useWorkspaceStore";
 
+const MAX_AUTO_COVER_FILE_BYTES = 50 * 1024 * 1024;
+
 function getPendingPdfCovers(attempted: Set<string>) {
   return useLibraryStore
     .getState()
@@ -21,14 +23,23 @@ function getPendingPdfCovers(attempted: Set<string>) {
 }
 
 export function usePdfCoverQueue() {
-  const documents = useLibraryStore((s) => s.documents);
+  const missingCoverCount = useLibraryStore(
+    (s) =>
+      s.documents.filter(
+        (d) => d.format === "pdf" && !d.coverPath && d.fileExists,
+      ).length,
+  );
   const isReadingDocument = useWorkspaceStore(
     (s) => s.tabs.find((t) => t.id === s.activeTabId)?.type === "document",
   );
   const attemptedRef = useRef<Set<string>>(new Set());
   const runningRef = useRef(false);
-  const pausedRef = useRef(isReadingDocument);
+  const pausedRef = useRef(
+    isReadingDocument ||
+      (typeof document !== "undefined" && document.visibilityState !== "visible"),
+  );
   const unmountedRef = useRef(false);
+  const startupTimerRef = useRef<number | null>(null);
   const activeRenderTaskRef = useRef<{ cancel: () => void } | null>(null);
 
   const drainQueue = useCallback(async () => {
@@ -54,6 +65,10 @@ export function usePdfCoverQueue() {
         try {
           const bytes = await readDocumentBytes(doc.id);
           if (pausedRef.current || unmountedRef.current) break;
+          if (bytes.byteLength > MAX_AUTO_COVER_FILE_BYTES) {
+            attemptedRef.current.add(doc.id);
+            continue;
+          }
 
           loadingTask = openPdfDocument(bytes, {
             canvasMaxAreaInBytes: 2 * 1024 * 1024,
@@ -109,6 +124,8 @@ export function usePdfCoverQueue() {
                     .getState()
                     .patchDocumentLocal(doc.id, { coverPath: savedFilename });
                 }
+              }
+              if (!pausedRef.current && !unmountedRef.current) {
                 attemptedRef.current.add(doc.id);
               }
             }
@@ -131,7 +148,18 @@ export function usePdfCoverQueue() {
           }
         }
 
-        await new Promise((r) => window.setTimeout(r, 30));
+        await new Promise<void>((resolve) => {
+          const ric = (
+            window as Window & {
+              requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+            }
+          ).requestIdleCallback;
+          if (typeof ric === "function") {
+            ric(() => window.setTimeout(resolve, 450), { timeout: 1200 });
+          } else {
+            window.setTimeout(resolve, 450);
+          }
+        });
       }
     } finally {
       runningRef.current = false;
@@ -149,18 +177,51 @@ export function usePdfCoverQueue() {
 
   useEffect(() => {
     unmountedRef.current = false;
+    const onVisibility = () => {
+      const hidden = document.visibilityState !== "visible";
+      pausedRef.current = isReadingDocument || hidden;
+      if (pausedRef.current) {
+        activeRenderTaskRef.current?.cancel();
+      } else {
+        void drainQueue();
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibility);
     return () => {
       unmountedRef.current = true;
+      if (startupTimerRef.current !== null) {
+        window.clearTimeout(startupTimerRef.current);
+        startupTimerRef.current = null;
+      }
+      document.removeEventListener("visibilitychange", onVisibility);
       activeRenderTaskRef.current?.cancel();
     };
-  }, []);
+  }, [drainQueue, isReadingDocument]);
 
   useEffect(() => {
-    pausedRef.current = isReadingDocument;
-    if (isReadingDocument) {
-      activeRenderTaskRef.current?.cancel();
-    } else {
-      void drainQueue();
+    if (startupTimerRef.current !== null) {
+      window.clearTimeout(startupTimerRef.current);
+      startupTimerRef.current = null;
     }
-  }, [documents, isReadingDocument, drainQueue]);
+    const hidden =
+      typeof document !== "undefined" && document.visibilityState !== "visible";
+    pausedRef.current = isReadingDocument || hidden;
+    if (pausedRef.current) {
+      activeRenderTaskRef.current?.cancel();
+      return;
+    }
+    if (missingCoverCount === 0) return;
+
+    startupTimerRef.current = window.setTimeout(() => {
+      startupTimerRef.current = null;
+      void drainQueue();
+    }, 1500);
+
+    return () => {
+      if (startupTimerRef.current !== null) {
+        window.clearTimeout(startupTimerRef.current);
+        startupTimerRef.current = null;
+      }
+    };
+  }, [missingCoverCount, isReadingDocument, drainQueue]);
 }
