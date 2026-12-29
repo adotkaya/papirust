@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import type { PDFDocumentProxy, PDFPageProxy, PageViewport, RenderTask } from "pdfjs-dist";
+import { Loader2, RotateCw } from "lucide-react";
 import { pdfjsLib } from "../../../lib/pdfWorker";
 import {
   computeCanvasCrop,
@@ -41,6 +42,8 @@ interface PdfPageCanvasProps {
   pdf: PDFDocumentProxy;
   pageNumber: number;
   scale: number;
+  initialWidth?: number;
+  initialHeight?: number;
   marginCrop: boolean;
   surface: ReaderSurface;
   appTheme: "papyrus" | "obsidian";
@@ -94,11 +97,13 @@ export function getSurfaceFilter(
   }
 }
 
-export function PdfPageCanvas({
+export const PdfPageCanvas = memo(function PdfPageCanvas({
   docId,
   pdf,
   pageNumber,
   scale,
+  initialWidth = 612,
+  initialHeight = 792,
   marginCrop,
   surface,
   appTheme,
@@ -119,12 +124,14 @@ export function PdfPageCanvas({
   const pageLayerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const textLayerRef = useRef<HTMLDivElement>(null);
-  const [size, setSize] = useState<{ width: number; height: number }>({
-    width: Math.round(612 * scale),
-    height: Math.round(792 * scale),
-  });
+  const [size, setSize] = useState<{ width: number; height: number }>(() => ({
+    width: Math.round(initialWidth * scale),
+    height: Math.round(initialHeight * scale),
+  }));
   const [cropBox, setCropBox] = useState<CropBox | null>(null);
+  const [status, setStatus] = useState<"rendering" | "ready" | "error">("rendering");
   const [repaintNonce, setRepaintNonce] = useState(0);
+  const renderingRef = useRef(false);
   const [dragBox, setDragBox] = useState<{
     startX: number;
     startY: number;
@@ -171,10 +178,13 @@ export function PdfPageCanvas({
             canvas.style.width = `${cached.cssWidth}px`;
             canvas.style.height = `${cached.cssHeight}px`;
             ctx.drawImage(cached.canvas, 0, 0);
+            setStatus("ready");
             return;
           }
         }
-        setRepaintNonce((n) => n + 1);
+        if (!renderingRef.current) {
+          setRepaintNonce((n) => n + 1);
+        }
       });
     };
 
@@ -240,6 +250,7 @@ export function PdfPageCanvas({
 
     const renderPage = async () => {
       let pageToCleanup: PDFPageProxy | null = null;
+      renderingRef.current = true;
       try {
         const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
         const cacheKey = makePdfPageCacheKey(docId, pageNumber, scale, dpr, marginCrop);
@@ -249,6 +260,7 @@ export function PdfPageCanvas({
           setSize({ width: cached.cssWidth, height: cached.cssHeight });
           blitCanvas(cached.canvas, cached.cssWidth, cached.cssHeight);
           setCropBox(marginCrop ? cached.cropBox : null);
+          setStatus("ready");
 
           const page = await pdf.getPage(pageNumber);
           pageToCleanup = page;
@@ -257,6 +269,8 @@ export function PdfPageCanvas({
           await renderTextLayer(page, viewport);
           return;
         }
+
+        setStatus("rendering");
 
         const handle = pdfRenderQueue.enqueue<{
           page: PDFPageProxy;
@@ -323,6 +337,7 @@ export function PdfPageCanvas({
             }
             blitCanvas(offscreen, cssWidth, cssHeight);
             setCropBox(nextCrop);
+            setStatus("ready");
 
             return { page, viewport };
           },
@@ -349,7 +364,11 @@ export function PdfPageCanvas({
         ) {
           return;
         }
+        if (!cancelled) {
+          setStatus("error");
+        }
       } finally {
+        renderingRef.current = false;
         if (queueHandleRef.current === queueHandle) {
           queueHandleRef.current = null;
         }
@@ -544,6 +563,30 @@ export function PdfPageCanvas({
       >
         <canvas ref={canvasRef} style={{ filter }} className="block" />
 
+        {status === "rendering" && (
+          <div className="pointer-events-none absolute inset-0 z-[1] flex flex-col items-center justify-center gap-2 bg-[var(--bg-surface)]/45 text-[11px] text-[var(--text-muted)]">
+            <Loader2 className="h-4 w-4 animate-spin text-[var(--accent)]/75" />
+            <span className="font-mono-metrics">Page {pageNumber}</span>
+          </div>
+        )}
+
+        {status === "error" && (
+          <div className="absolute inset-0 z-[4] flex flex-col items-center justify-center gap-2 bg-[var(--bg-surface)]/90 p-4 text-center text-xs text-[var(--text-secondary)]">
+            <span>Failed to render page {pageNumber}</span>
+            <button
+              type="button"
+              onClick={() => {
+                setStatus("rendering");
+                setRepaintNonce((n) => n + 1);
+              }}
+              className="inline-flex items-center gap-1.5 rounded-md border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-2.5 py-1 text-[11px] font-medium text-[var(--text-primary)] hover:border-[var(--accent)]"
+            >
+              <RotateCw className="h-3 w-3" />
+              <span>Retry</span>
+            </button>
+          </div>
+        )}
+
         {/* Saved text highlight overlays */}
         <div className="pointer-events-none absolute inset-0 z-[1]">
           {textHighlights.map((hl) => {
@@ -690,4 +733,4 @@ export function PdfPageCanvas({
       </div>
     </div>
   );
-}
+});

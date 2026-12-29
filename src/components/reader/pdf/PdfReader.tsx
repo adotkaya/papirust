@@ -144,7 +144,7 @@ export function PdfReader({ doc, isActive = true }: PdfReaderProps) {
   const [pageInput, setPageInput] = useState("1");
   const [surfaceMenuOpen, setSurfaceMenuOpen] = useState(false);
   const [readingRuler, setReadingRuler] = useState(false);
-  const [rulerY, setRulerY] = useState<number | null>(null);
+  const rulerRef = useRef<HTMLDivElement>(null);
   const dashboard = useAnalyticsStore((s) => s.dashboard);
 
   const [searchOpen, setSearchOpen] = useState(false);
@@ -210,6 +210,12 @@ export function PdfReader({ doc, isActive = true }: PdfReaderProps) {
       return 1;
     }
   }, [doc.lastLocation]);
+
+  const [renderRange, setRenderRange] = useState<[number, number]>(() => [
+    Math.max(1, initialPage - 1),
+    initialPage + 2,
+  ]);
+  const scrollRafRef = useRef<number | null>(null);
 
   const currentPage = session?.currentPage ?? initialPage;
   currentPageRef.current = currentPage;
@@ -429,6 +435,7 @@ export function PdfReader({ doc, isActive = true }: PdfReaderProps) {
     return () => {
       cancelled = true;
       coverQueueHandle?.cancel();
+      pageRefs.current = {};
       clearDocPdfPageCache(doc.id);
       clearDocPdfThumbnails(doc.id);
       pdfDocRegistry.delete(doc.id);
@@ -582,6 +589,68 @@ export function PdfReader({ doc, isActive = true }: PdfReaderProps) {
     [doc.id, updateSession],
   );
 
+  const recomputeVisiblePages = useCallback(() => {
+    const root = viewportRef.current;
+    if (!root || !pdf || loading || pdfViewMode !== "continuous" || totalPages <= 0) {
+      return;
+    }
+
+    const rootRect = root.getBoundingClientRect();
+    const viewHeight = root.clientHeight;
+    if (viewHeight <= 0) return;
+
+    let firstVisible: number | null = null;
+    let lastVisible: number | null = null;
+    let bestPage = currentPageRef.current;
+    let bestOverlap = -1;
+    let closestCenterDist = Number.POSITIVE_INFINITY;
+    const viewCenter = viewHeight / 2;
+
+    for (let p = 1; p <= totalPages; p += 1) {
+      const el = pageRefs.current[p];
+      if (!el) continue;
+      const rect = el.getBoundingClientRect();
+      const top = rect.top - rootRect.top;
+      const bottom = rect.bottom - rootRect.top;
+
+      if (bottom >= -120 && top <= viewHeight + 120) {
+        if (firstVisible === null) firstVisible = p;
+        lastVisible = p;
+      }
+
+      const overlap = Math.min(bottom, viewHeight) - Math.max(top, 0);
+      if (overlap > bestOverlap) {
+        bestOverlap = overlap;
+        bestPage = p;
+      }
+
+      if (bestOverlap <= 0) {
+        const centerDist = Math.abs((top + bottom) / 2 - viewCenter);
+        if (centerDist < closestCenterDist) {
+          closestCenterDist = centerDist;
+          bestPage = p;
+        }
+      }
+    }
+
+    if (firstVisible !== null && lastVisible !== null) {
+      const nextStart = Math.max(1, firstVisible - 1);
+      const nextEnd = Math.min(totalPages, lastVisible + 2);
+      setRenderRange((prev) =>
+        prev[0] === nextStart && prev[1] === nextEnd ? prev : [nextStart, nextEnd],
+      );
+    }
+
+    if (
+      isActiveRef.current &&
+      Date.now() >= programmaticScrollUntilRef.current &&
+      bestPage !== currentPageRef.current
+    ) {
+      setPageInput(String(bestPage));
+      persistProgress(bestPage, totalPages);
+    }
+  }, [loading, pdf, pdfViewMode, persistProgress, totalPages]);
+
   const jumpToPage = useCallback(
     (targetPage: number, recordHistory = false) => {
       if (totalPages <= 0) return;
@@ -593,14 +662,27 @@ export function PdfReader({ doc, isActive = true }: PdfReaderProps) {
       persistProgress(clamped, totalPages);
 
       if (pdfViewMode === "continuous") {
-        programmaticScrollUntilRef.current = Date.now() + 250;
+        setRenderRange([
+          Math.max(1, clamped - 1),
+          Math.min(totalPages, clamped + 2),
+        ]);
+        programmaticScrollUntilRef.current = Date.now() + 300;
         const el = pageRefs.current[clamped];
         el?.scrollIntoView({ behavior: "auto", block: "start" });
+        window.requestAnimationFrame(() => recomputeVisiblePages());
       } else if (viewportRef.current) {
         viewportRef.current.scrollTop = 0;
       }
     },
-    [currentPage, doc.id, pdfViewMode, persistProgress, pushJumpHistory, totalPages],
+    [
+      currentPage,
+      doc.id,
+      pdfViewMode,
+      persistProgress,
+      pushJumpHistory,
+      recomputeVisiblePages,
+      totalPages,
+    ],
   );
 
   // Handle jumps requested from Outline / Thumbnails / Bookmarks / History.
@@ -616,47 +698,48 @@ export function PdfReader({ doc, isActive = true }: PdfReaderProps) {
   useEffect(() => {
     if (!pdf || loading || restoredRef.current) return;
     restoredRef.current = true;
-    if (pdfViewMode === "continuous" && initialPage > 1) {
-      requestAnimationFrame(() => {
-        pageRefs.current[initialPage]?.scrollIntoView({ block: "start" });
-      });
+    if (pdfViewMode === "continuous") {
+      setRenderRange([
+        Math.max(1, initialPage - 1),
+        Math.min(totalPages, initialPage + 2),
+      ]);
+      if (initialPage > 1) {
+        programmaticScrollUntilRef.current = Date.now() + 300;
+        requestAnimationFrame(() => {
+          pageRefs.current[initialPage]?.scrollIntoView({ block: "start" });
+          requestAnimationFrame(() => recomputeVisiblePages());
+        });
+      } else {
+        requestAnimationFrame(() => recomputeVisiblePages());
+      }
     }
-  }, [initialPage, loading, pdf, pdfViewMode]);
+  }, [initialPage, loading, pdf, pdfViewMode, recomputeVisiblePages, totalPages]);
 
-  // Observe visible page in continuous scroll mode.
+  // Scroll-driven viewport virtualization & active-page tracking in continuous mode.
   useEffect(() => {
-    if (!pdf || pdfViewMode !== "continuous") return;
+    if (!pdf || loading || pdfViewMode !== "continuous") return;
     const root = viewportRef.current;
     if (!root) return;
 
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (!isActiveRef.current || Date.now() < programmaticScrollUntilRef.current) return;
-        let bestPage: number | null = null;
-        let bestRatio = 0;
-        for (const entry of entries) {
-          if (entry.isIntersecting && entry.intersectionRatio > bestRatio) {
-            const attr = entry.target.getAttribute("data-page");
-            if (attr) {
-              bestPage = Number.parseInt(attr, 10);
-              bestRatio = entry.intersectionRatio;
-            }
-          }
-        }
-        if (bestPage && bestPage !== currentPageRef.current) {
-          setPageInput(String(bestPage));
-          persistProgress(bestPage, totalPages);
-        }
-      },
-      { root, threshold: [0.2, 0.5, 0.8] },
-    );
+    const scheduleRecompute = () => {
+      if (scrollRafRef.current !== null) return;
+      scrollRafRef.current = window.requestAnimationFrame(() => {
+        scrollRafRef.current = null;
+        recomputeVisiblePages();
+      });
+    };
 
-    Object.values(pageRefs.current).forEach((el) => {
-      if (el) observer.observe(el);
-    });
+    root.addEventListener("scroll", scheduleRecompute, { passive: true });
+    scheduleRecompute();
 
-    return () => observer.disconnect();
-  }, [pdf, pdfViewMode, persistProgress, totalPages]);
+    return () => {
+      root.removeEventListener("scroll", scheduleRecompute);
+      if (scrollRafRef.current !== null) {
+        window.cancelAnimationFrame(scrollRafRef.current);
+        scrollRafRef.current = null;
+      }
+    };
+  }, [containerSize, effectiveScale, isActive, loading, pdf, pdfViewMode, recomputeVisiblePages]);
 
   // Reader keyboard & Ctrl+Wheel shortcuts: search, zoom, and page skipping.
   useEffect(() => {
@@ -819,35 +902,53 @@ export function PdfReader({ doc, isActive = true }: PdfReaderProps) {
     }
   };
 
-  const handleCreateAreaHighlight = async (
-    pageNumber: number,
-    rect: NormalizedRect,
-    anchor: { x: number; y: number },
-  ) => {
-    setAreaSelectMode(false);
-    const created = await addHighlight({
-      documentId: doc.id,
-      color: "amber",
-      kind: "area",
-      pageNumber,
-      locationJson: JSON.stringify({ page: pageNumber, rects: [rect] }),
-      quoteText: `Figure / Area on p. ${pageNumber}`,
-      noteMd: "",
-    });
-    if (created) {
-      setActiveHighlightPopover({ highlightId: created.id, x: anchor.x, y: anchor.y });
-    }
-  };
+  const handleCreateAreaHighlight = useCallback(
+    async (
+      pageNumber: number,
+      rect: NormalizedRect,
+      anchor: { x: number; y: number },
+    ) => {
+      setAreaSelectMode(false);
+      const created = await addHighlight({
+        documentId: doc.id,
+        color: "amber",
+        kind: "area",
+        pageNumber,
+        locationJson: JSON.stringify({ page: pageNumber, rects: [rect] }),
+        quoteText: `Figure / Area on p. ${pageNumber}`,
+        noteMd: "",
+      });
+      if (created) {
+        setActiveHighlightPopover({ highlightId: created.id, x: anchor.x, y: anchor.y });
+      }
+    },
+    [addHighlight, doc.id, setAreaSelectMode],
+  );
 
-  const handleSelectHighlight = (payload: PdfHighlightClickPayload) => {
-    setFocusedHighlightId(payload.highlightId);
-    setActiveHighlightPopover(payload);
-  };
+  const handleSelectHighlight = useCallback(
+    (payload: PdfHighlightClickPayload) => {
+      setFocusedHighlightId(payload.highlightId);
+      setActiveHighlightPopover(payload);
+    },
+    [setFocusedHighlightId],
+  );
 
-  const handleCommitAreaNote = (highlightId: string, noteMd: string) => {
+  const handleStartEditAreaHighlight = useCallback((id: string) => {
+    setActiveHighlightPopover(null);
+    setEditingAreaHighlightId(id);
+  }, []);
+
+  const handleCommitAreaNote = useCallback(
+    (highlightId: string, noteMd: string) => {
+      setEditingAreaHighlightId(null);
+      void editHighlight(doc.id, highlightId, { noteMd });
+    },
+    [doc.id, editHighlight],
+  );
+
+  const handleCancelEditAreaHighlight = useCallback(() => {
     setEditingAreaHighlightId(null);
-    void editHighlight(doc.id, highlightId, { noteMd });
-  };
+  }, []);
 
   const activePopoverHighlight = activeHighlightPopover
     ? highlights.find((h) => h.id === activeHighlightPopover.highlightId) ?? null
@@ -882,7 +983,7 @@ export function PdfReader({ doc, isActive = true }: PdfReaderProps) {
   return (
     <div className="flex h-full flex-col overflow-hidden bg-[var(--bg-canvas)]">
       {/* Calm Reader Toolbar */}
-      <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 text-xs select-none">
+      <div className="flex h-10 min-w-0 shrink-0 items-center justify-between gap-2 overflow-x-auto border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 text-xs select-none">
         <div className="flex items-center gap-1">
           <button
             type="button"
@@ -1038,7 +1139,9 @@ export function PdfReader({ doc, isActive = true }: PdfReaderProps) {
             title="Toggle reading ruler"
             onClick={() => {
               setReadingRuler((v) => !v);
-              setRulerY(null);
+              if (rulerRef.current) {
+                rulerRef.current.style.opacity = "0";
+              }
             }}
             className={`rounded p-1.5 transition-colors ${
               readingRuler
@@ -1200,19 +1303,21 @@ export function PdfReader({ doc, isActive = true }: PdfReaderProps) {
       {/* Main PDF Viewport */}
       <div
         onMouseMove={(e) => {
-          if (!readingRuler) return;
+          if (!readingRuler || !rulerRef.current) return;
           const rect = e.currentTarget.getBoundingClientRect();
-          setRulerY(e.clientY - rect.top);
+          rulerRef.current.style.transform = `translate3d(0, ${Math.round(e.clientY - rect.top)}px, 0) translateY(-50%)`;
+          rulerRef.current.style.opacity = "1";
         }}
         onMouseLeave={() => {
-          if (readingRuler) setRulerY(null);
+          if (rulerRef.current) rulerRef.current.style.opacity = "0";
         }}
         className="relative flex flex-1 flex-col overflow-hidden"
       >
-      {readingRuler && rulerY !== null && (
+      {readingRuler && (
         <div
-          style={{ top: `${rulerY}px` }}
-          className="pointer-events-none absolute inset-x-0 z-20 h-7 -translate-y-1/2 border-y border-[var(--accent)]/25 bg-[var(--accent)]/[0.06]"
+          ref={rulerRef}
+          style={{ top: 0, opacity: 0 }}
+          className="pointer-events-none absolute inset-x-0 z-20 h-7 border-y border-[var(--accent)]/25 bg-[var(--accent)]/[0.06] will-change-transform"
         />
       )}
       <div
@@ -1238,6 +1343,8 @@ export function PdfReader({ doc, isActive = true }: PdfReaderProps) {
                 pdf={pdf}
                 pageNumber={p}
                 scale={effectiveScale}
+                initialWidth={basePageSize.width}
+                initialHeight={basePageSize.height}
                 marginCrop={pdfMarginCrop}
                 surface={readerSurface}
                 appTheme={appTheme}
@@ -1251,12 +1358,9 @@ export function PdfReader({ doc, isActive = true }: PdfReaderProps) {
                 onTextSelection={setPendingSelection}
                 onCreateAreaHighlight={handleCreateAreaHighlight}
                 onSelectHighlight={handleSelectHighlight}
-                onStartEditAreaHighlight={(id) => {
-                  setActiveHighlightPopover(null);
-                  setEditingAreaHighlightId(id);
-                }}
+                onStartEditAreaHighlight={handleStartEditAreaHighlight}
                 onCommitAreaHighlightNote={handleCommitAreaNote}
-                onCancelEditAreaHighlight={() => setEditingAreaHighlightId(null)}
+                onCancelEditAreaHighlight={handleCancelEditAreaHighlight}
               />
             ))}
           </div>
@@ -1267,6 +1371,8 @@ export function PdfReader({ doc, isActive = true }: PdfReaderProps) {
               pdf={pdf}
               pageNumber={currentPage}
               scale={effectiveScale}
+              initialWidth={basePageSize.width}
+              initialHeight={basePageSize.height}
               marginCrop={pdfMarginCrop}
               surface={readerSurface}
               appTheme={appTheme}
@@ -1280,18 +1386,15 @@ export function PdfReader({ doc, isActive = true }: PdfReaderProps) {
               onTextSelection={setPendingSelection}
               onCreateAreaHighlight={handleCreateAreaHighlight}
               onSelectHighlight={handleSelectHighlight}
-              onStartEditAreaHighlight={(id) => {
-                setActiveHighlightPopover(null);
-                setEditingAreaHighlightId(id);
-              }}
+              onStartEditAreaHighlight={handleStartEditAreaHighlight}
               onCommitAreaHighlightNote={handleCommitAreaNote}
-              onCancelEditAreaHighlight={() => setEditingAreaHighlightId(null)}
+              onCancelEditAreaHighlight={handleCancelEditAreaHighlight}
             />
           </div>
         ) : pdf ? (
           <div className="flex flex-col items-center gap-5">
             {visiblePages.map((p) => {
-              const nearViewport = p >= currentPage - 1 && p <= currentPage + 2;
+              const nearViewport = p >= renderRange[0] && p <= renderRange[1];
               const priority =
                 p === currentPage
                   ? PDF_PRIORITY_CURRENT
@@ -1307,7 +1410,7 @@ export function PdfReader({ doc, isActive = true }: PdfReaderProps) {
                   }}
                   style={
                     nearViewport
-                      ? undefined
+                      ? { minHeight: `${approxPageHeight}px` }
                       : {
                           width: `${Math.round(basePageSize.width * effectiveScale)}px`,
                           height: `${approxPageHeight}px`,
@@ -1321,6 +1424,8 @@ export function PdfReader({ doc, isActive = true }: PdfReaderProps) {
                       pdf={pdf}
                       pageNumber={p}
                       scale={effectiveScale}
+                      initialWidth={basePageSize.width}
+                      initialHeight={basePageSize.height}
                       marginCrop={pdfMarginCrop}
                       surface={readerSurface}
                       appTheme={appTheme}
@@ -1334,12 +1439,9 @@ export function PdfReader({ doc, isActive = true }: PdfReaderProps) {
                       onTextSelection={setPendingSelection}
                       onCreateAreaHighlight={handleCreateAreaHighlight}
                       onSelectHighlight={handleSelectHighlight}
-                      onStartEditAreaHighlight={(id) => {
-                        setActiveHighlightPopover(null);
-                        setEditingAreaHighlightId(id);
-                      }}
+                      onStartEditAreaHighlight={handleStartEditAreaHighlight}
                       onCommitAreaHighlightNote={handleCommitAreaNote}
-                      onCancelEditAreaHighlight={() => setEditingAreaHighlightId(null)}
+                      onCancelEditAreaHighlight={handleCancelEditAreaHighlight}
                     />
                   ) : (
                     <div className="h-full w-full rounded-sm border border-[var(--border-subtle)] bg-[var(--bg-surface)]/40" />
